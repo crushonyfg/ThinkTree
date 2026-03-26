@@ -1,0 +1,72 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id         String      @id @default(cuid())
+  title      String
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  nodes      Node[]
+  graphEdges GraphEdge[]
+}
+
+model Node {
+  id             String      @id @default(cuid())
+  projectId      String
+  project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentId       String?
+  parent         Node?       @relation("NodeTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children       Node[]      @relation("NodeTree")
+  title          String
+  order          Int         @default(0)
+  x              Float?
+  y              Float?
+  graphWidth     Float?
+  graphHeight    Float?
+  graphShape     String      @default("rounded")
+  manualEditedAt DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  blocks         Block[]
+  outgoingEdges  GraphEdge[] @relation("GraphEdgeSource")
+  incomingEdges  GraphEdge[] @relation("GraphEdgeTarget")
+
+  @@index([projectId, parentId, order])
+}
+
+model Block {
+  id        String   @id @default(cuid())
+  nodeId    String
+  node      Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  content   String
+  source    String   @default("user")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([nodeId, createdAt])
+}
+
+model GraphEdge {
+  id           String   @id @default(cuid())
+  projectId    String
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sourceNodeId String
+  sourceNode   Node     @relation("GraphEdgeSource", fields: [sourceNodeId], references: [id], onDelete: Cascade)
+  targetNodeId String
+  targetNode   Node     @relation("GraphEdgeTarget", fields: [targetNodeId], references: [id], onDelete: Cascade)
+  relationType String   @default("related")
+  direction    String   @default("bidirectional")
+  label        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([projectId, relationType])
+  @@index([sourceNodeId, targetNodeId])
+  @@unique([projectId, sourceNodeId, targetNodeId, relationType, direction])
+}
