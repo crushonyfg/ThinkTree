@@ -121,6 +121,7 @@ Semantic relations are modeled separately through `GraphEdge`, which allows the 
 
 - [`product-spec.md`](/D:/new_windows/PhD/winter2026/AIproduct/ThinkTree/product-spec.md) describes the intended product model and future workflows.
 - [`implementation-plan.md`](/D:/new_windows/PhD/winter2026/AIproduct/ThinkTree/implementation-plan.md) turns that direction into a dependency-ordered delivery roadmap.
+- [`docs/phase2a-api-reference.md`](/D:/new_windows/PhD/winter2026/AIproduct/ThinkTree/docs/phase2a-api-reference.md) documents the current evidence and tooling API surface that future UI and agent work should build on.
 
 ## Current Notes
 

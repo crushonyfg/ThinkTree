@@ -27,9 +27,20 @@ import {
   Upload
 } from "lucide-react";
 import { useThinkTreeStore } from "@/store/use-thinktree-store";
-import type { GraphNodeShape, ProjectSummary, ProjectTreeResponse } from "@/lib/types";
+import type {
+  ChatProviderKey,
+  GraphNodeShape,
+  MessageRecord,
+  ProjectSummary,
+  ProjectTreeResponse,
+  SessionArtifactRecord,
+  SessionDetail,
+  SessionScopeMode,
+  SessionSummary
+} from "@/lib/types";
 import { findNodeById } from "@/lib/utils";
 import { BlockEditorCard } from "./workspace/block-editor-card";
+import { ChatPanel } from "./workspace/chat-panel";
 import { GraphCanvas } from "./workspace/graph-canvas";
 import { OutlineTree } from "./workspace/outline-tree";
 import { ResizeHandle } from "./workspace/resize-handle";
@@ -47,6 +58,8 @@ import {
   type GraphPoint,
   type ProjectExport
 } from "./workspace/utils";
+
+type RightPanelMode = "editor" | "chat";
 
 export function WorkspaceShell() {
   const {
@@ -74,6 +87,16 @@ export function WorkspaceShell() {
   const [nodeWidthDraft, setNodeWidthDraft] = useState(248);
   const [nodeHeightDraft, setNodeHeightDraft] = useState(116);
   const [nodeShapeDraft, setNodeShapeDraft] = useState<GraphNodeShape>("rounded");
+  const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("editor");
+  const [sessionSummaries, setSessionSummaries] = useState<SessionSummary[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeSession, setActiveSession] = useState<SessionDetail | null>(null);
+  const [chatProviderDraft, setChatProviderDraft] = useState<ChatProviderKey>("mock");
+  const [chatScopeDraft, setChatScopeDraft] = useState<SessionScopeMode>("node+graph");
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [isChatBusy, setIsChatBusy] = useState(false);
+  const [artifactBusyId, setArtifactBusyId] = useState<string | null>(null);
 
   const graphContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -114,6 +137,7 @@ export function WorkspaceShell() {
         : undefined,
     [activeNode, nodeWidthDraft, nodeHeightDraft, nodeShapeDraft]
   );
+  const activeNodePath = activeNode ? outlineLookup.get(activeNode.id)?.path ?? null : null;
 
   const handleSelectNode = useCallback(
     (nodeId: string | null) => {
@@ -258,6 +282,49 @@ export function WorkspaceShell() {
     [activeNodeId, setActiveNodeId, setActiveTree, setError, setLoading]
   );
 
+  const loadSessionSummaries = useCallback(
+    async (preferredSessionId?: string | null) => {
+      if (!activeProjectId || !activeNodeId) {
+        setSessionSummaries([]);
+        setActiveSessionId(null);
+        setActiveSession(null);
+        return null;
+      }
+
+      const sessions = await parseJson<SessionSummary[]>(
+        await fetch(
+          `/api/sessions?projectId=${encodeURIComponent(activeProjectId)}&nodeId=${encodeURIComponent(activeNodeId)}`,
+          { cache: "no-store" }
+        )
+      );
+
+      setSessionSummaries(sessions);
+
+      const nextSessionId =
+        preferredSessionId && sessions.some((session) => session.id === preferredSessionId)
+          ? preferredSessionId
+          : activeSessionId && sessions.some((session) => session.id === activeSessionId)
+            ? activeSessionId
+            : sessions[0]?.id ?? null;
+
+      setActiveSessionId(nextSessionId);
+      if (!nextSessionId) {
+        setActiveSession(null);
+      }
+
+      return nextSessionId;
+    },
+    [activeNodeId, activeProjectId, activeSessionId]
+  );
+
+  const loadSessionDetail = useCallback(async (sessionId: string) => {
+    const detail = await parseJson<SessionDetail>(await fetch(`/api/sessions/${sessionId}`, { cache: "no-store" }));
+    setActiveSession(detail);
+    setChatProviderDraft(detail.providerKey);
+    setChatScopeDraft(detail.scopeMode);
+    return detail;
+  }, []);
+
   useEffect(() => {
     void fetchProjects();
   }, [fetchProjects]);
@@ -318,6 +385,71 @@ export function WorkspaceShell() {
     setNodeHeightDraft(display.height);
     setNodeShapeDraft(display.shape);
   }, [activeNode]);
+
+  useEffect(() => {
+    if (!activeProjectId || !activeNodeId) {
+      setSessionSummaries([]);
+      setActiveSessionId(null);
+      setActiveSession(null);
+      setChatDraft("");
+      setChatError(null);
+      return;
+    }
+
+    let ignore = false;
+    setIsChatBusy(true);
+    setChatError(null);
+
+    void (async () => {
+      try {
+        await loadSessionSummaries();
+      } catch (fetchError) {
+        if (!ignore) {
+          setChatError(fetchError instanceof Error ? fetchError.message : "Failed to load chat sessions");
+          setSessionSummaries([]);
+          setActiveSessionId(null);
+          setActiveSession(null);
+        }
+      } finally {
+        if (!ignore) {
+          setIsChatBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeNodeId, activeProjectId, loadSessionSummaries]);
+
+  useEffect(() => {
+    if (!activeSessionId) {
+      setActiveSession(null);
+      return;
+    }
+
+    let ignore = false;
+    setIsChatBusy(true);
+    setChatError(null);
+
+    void (async () => {
+      try {
+        await loadSessionDetail(activeSessionId);
+      } catch (fetchError) {
+        if (!ignore) {
+          setChatError(fetchError instanceof Error ? fetchError.message : "Failed to load the selected chat");
+        }
+      } finally {
+        if (!ignore) {
+          setIsChatBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeSessionId, loadSessionDetail]);
 
   const createProject = async () => {
     const title = window.prompt("Project title", `Research Project ${projects.length + 1}`);
@@ -729,6 +861,217 @@ export function WorkspaceShell() {
     }
   };
 
+  const createSession = async () => {
+    if (!activeProjectId || !activeNodeId) {
+      return null;
+    }
+
+    setRightPanelMode("chat");
+    setIsChatBusy(true);
+    setChatError(null);
+
+    try {
+      const session = await parseJson<SessionSummary>(
+        await fetch("/api/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: activeProjectId,
+            primaryNodeId: activeNodeId,
+            providerKey: chatProviderDraft,
+            scopeMode: chatScopeDraft
+          })
+        })
+      );
+
+      await loadSessionSummaries(session.id);
+      await loadSessionDetail(session.id);
+      return session.id;
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Failed to create chat session");
+      return null;
+    } finally {
+      setIsChatBusy(false);
+    }
+  };
+
+  const sendChatMessage = async () => {
+    const content = chatDraft.trim();
+    if (!content) {
+      return;
+    }
+
+    setRightPanelMode("chat");
+    const sessionId = activeSessionId ?? (await createSession());
+    if (!sessionId) {
+      return;
+    }
+
+    setIsChatBusy(true);
+    setChatError(null);
+
+    try {
+      const detail = await parseJson<SessionDetail>(
+        await fetch(`/api/sessions/${sessionId}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            content,
+            providerKey: chatProviderDraft,
+            scopeMode: chatScopeDraft
+          })
+        })
+      );
+
+      setChatDraft("");
+      setActiveSession(detail);
+      setActiveSessionId(detail.id);
+      await loadSessionSummaries(detail.id);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Failed to send message");
+    } finally {
+      setIsChatBusy(false);
+    }
+  };
+
+  const createArtifactFromMessage = async (message: MessageRecord, selectedText: string | null) => {
+    if (!activeSessionId) {
+      return;
+    }
+
+    const content = selectedText?.trim() || message.content.trim();
+    const suggestedTitle =
+      content
+        .split(/\n+/)
+        .map((line) => line.replace(/^#+\s*/, "").trim())
+        .find(Boolean)
+        ?.slice(0, 72) || "New Artifact";
+    const title = window.prompt("Artifact title", suggestedTitle);
+    if (title === null) {
+      return;
+    }
+
+    setIsChatBusy(true);
+    setChatError(null);
+
+    try {
+      await parseJson(
+        await fetch(`/api/sessions/${activeSessionId}/artifacts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            content,
+            sourceMessageId: message.id
+          })
+        })
+      );
+
+      await loadSessionDetail(activeSessionId);
+      await loadSessionSummaries(activeSessionId);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Failed to create artifact");
+    } finally {
+      setIsChatBusy(false);
+    }
+  };
+
+  const promoteArtifactToBlock = async (artifact: SessionArtifactRecord) => {
+    if (!activeNode || !activeProjectId || !activeSessionId) {
+      return;
+    }
+
+    setArtifactBusyId(artifact.id);
+    setChatError(null);
+
+    try {
+      await parseJson(
+        await fetch("/api/blocks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nodeId: activeNode.id,
+            content: artifact.content
+          })
+        })
+      );
+
+      await parseJson(
+        await fetch(`/api/session-artifacts/${artifact.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "promoted" })
+        })
+      );
+
+      await fetchTree(activeProjectId, activeNode.id);
+      await loadSessionDetail(activeSessionId);
+      await loadSessionSummaries(activeSessionId);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Failed to promote artifact to block");
+    } finally {
+      setArtifactBusyId(null);
+    }
+  };
+
+  const promoteArtifactToChildNode = async (artifact: SessionArtifactRecord) => {
+    if (!activeNode || !activeProjectId || !activeSessionId) {
+      return;
+    }
+
+    setArtifactBusyId(artifact.id);
+    setChatError(null);
+
+    try {
+      const newNode = await parseJson<{ id: string; blocks: Array<{ id: string }> }>(
+        await fetch("/api/nodes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: activeProjectId,
+            parentId: activeNode.id,
+            title: artifact.title
+          })
+        })
+      );
+
+      const firstBlockId = newNode.blocks[0]?.id;
+      if (firstBlockId) {
+        await parseJson(
+          await fetch(`/api/blocks/${firstBlockId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ content: artifact.content })
+          })
+        );
+      } else {
+        await parseJson(
+          await fetch("/api/blocks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ nodeId: newNode.id, content: artifact.content })
+          })
+        );
+      }
+
+      await parseJson(
+        await fetch(`/api/session-artifacts/${artifact.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "promoted" })
+        })
+      );
+
+      await fetchTree(activeProjectId, activeNode.id);
+      await loadSessionDetail(activeSessionId);
+      await loadSessionSummaries(activeSessionId);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Failed to promote artifact to a child node");
+    } finally {
+      setArtifactBusyId(null);
+    }
+  };
+
   const setMode = (mode: GraphInteractionMode) => {
     setGraphMode(mode);
     setPendingConnectionSourceId(null);
@@ -1096,15 +1439,40 @@ export function WorkspaceShell() {
           <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-paper/94">
             <div className="flex items-start justify-between gap-4 border-b border-moss/10 px-4 py-4">
               <div>
-                <p className="text-xs uppercase tracking-[0.25em] text-ink/45">Editor</p>
+                <p className="text-xs uppercase tracking-[0.25em] text-ink/45">{rightPanelMode === "chat" ? "Chat" : "Editor"}</p>
                 <h2 className="text-lg font-semibold text-ink">{activeNode?.title ?? "Select a node"}</h2>
                 <p className="mt-1 text-sm text-ink/55">
-                  The left-side index is now the canonical navigation surface, so this panel can focus on source and preview without losing tree context.
+                  {rightPanelMode === "chat"
+                    ? "Node-attached sessions live here so you can converse, extract artifacts, and later route them into evidence or patch review."
+                    : "The left-side index is now the canonical navigation surface, so this panel can focus on source and preview without losing tree context."}
                 </p>
               </div>
 
-              {activeNode ? (
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center rounded-full border border-moss/20 bg-white p-1">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("editor")}
+                    className={clsx(
+                      "rounded-full px-3 py-1.5 text-sm transition",
+                      rightPanelMode === "editor" ? "bg-ink text-white" : "text-ink/60 hover:text-ink"
+                    )}
+                  >
+                    Editor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("chat")}
+                    className={clsx(
+                      "rounded-full px-3 py-1.5 text-sm transition",
+                      rightPanelMode === "chat" ? "bg-ink text-white" : "text-ink/60 hover:text-ink"
+                    )}
+                  >
+                    Chat
+                  </button>
+                </div>
+
+                {rightPanelMode === "editor" && activeNode ? (
                   <button
                     type="button"
                     onClick={() => void addBlock()}
@@ -1113,6 +1481,20 @@ export function WorkspaceShell() {
                     <Plus size={16} />
                     Add Block
                   </button>
+                ) : null}
+
+                {rightPanelMode === "chat" && activeNode ? (
+                  <button
+                    type="button"
+                    onClick={() => void createSession()}
+                    className="inline-flex items-center gap-2 rounded-full border border-moss/30 bg-white px-3 py-2 text-sm text-pine hover:border-pine"
+                  >
+                    <Plus size={16} />
+                    New Chat
+                  </button>
+                ) : null}
+
+                {activeNode ? (
                   <button
                     type="button"
                     onClick={() => void deleteNode()}
@@ -1121,51 +1503,88 @@ export function WorkspaceShell() {
                     <Trash2 size={16} />
                     Delete Node
                   </button>
-                </div>
-              ) : null}
+                ) : null}
+              </div>
             </div>
 
             <div className="min-h-0 flex flex-1 overflow-hidden">
-              <div className="scrollbar-thin min-w-0 flex-1 overflow-auto p-4">
-                {activeNode ? (
-                  <div className="space-y-4">
-                    <div className="rounded-[22px] border border-white bg-white/72 px-4 py-3">
-                      <div className="flex flex-wrap items-center gap-3 text-sm text-ink/58">
-                        <span className="rounded-full bg-ink px-2.5 py-1 text-[11px] font-semibold tracking-[0.16em] text-white">
-                          {outlineLookup.get(activeNode.id)?.path ?? "-"}
-                        </span>
-                        <span>{activeNode.children.length} children</span>
-                        <span>{activeNode.blocks.length} blocks</span>
-                        <span>{activeTree?.graphEdges.length ?? 0} semantic edges</span>
-                        <span>Use the left index for structure, and keep this area for content-heavy editing.</span>
+              {rightPanelMode === "chat" ? (
+                <ChatPanel
+                  activeNodeTitle={activeNode?.title ?? null}
+                  activeNodePath={activeNodePath}
+                  sessions={sessionSummaries}
+                  activeSession={activeSession}
+                  provider={chatProviderDraft}
+                  scopeMode={chatScopeDraft}
+                  draft={chatDraft}
+                  busy={isChatBusy}
+                  error={chatError}
+                  artifactBusyId={artifactBusyId}
+                  onSelectSession={(sessionId) => {
+                    setRightPanelMode("chat");
+                    setActiveSessionId(sessionId);
+                  }}
+                  onCreateSession={() => {
+                    void createSession();
+                  }}
+                  onProviderChange={setChatProviderDraft}
+                  onScopeModeChange={setChatScopeDraft}
+                  onDraftChange={setChatDraft}
+                  onSend={() => {
+                    void sendChatMessage();
+                  }}
+                  onCreateArtifact={(message, selectedText) => {
+                    void createArtifactFromMessage(message, selectedText);
+                  }}
+                  onPromoteArtifactToBlock={(artifact) => {
+                    void promoteArtifactToBlock(artifact);
+                  }}
+                  onPromoteArtifactToChildNode={(artifact) => {
+                    void promoteArtifactToChildNode(artifact);
+                  }}
+                />
+              ) : (
+                <div className="scrollbar-thin min-w-0 flex-1 overflow-auto p-4">
+                  {activeNode ? (
+                    <div className="space-y-4">
+                      <div className="rounded-[22px] border border-white bg-white/72 px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-3 text-sm text-ink/58">
+                          <span className="rounded-full bg-ink px-2.5 py-1 text-[11px] font-semibold tracking-[0.16em] text-white">
+                            {activeNodePath ?? "-"}
+                          </span>
+                          <span>{activeNode.children.length} children</span>
+                          <span>{activeNode.blocks.length} blocks</span>
+                          <span>{activeTree?.graphEdges.length ?? 0} semantic edges</span>
+                          <span>Use the left index for structure, and keep this area for content-heavy editing.</span>
+                        </div>
                       </div>
-                    </div>
 
-                    {activeNode.blocks.map((block) => (
-                      <BlockEditorCard
-                        key={block.id}
-                        block={block}
-                        sourceRatio={sourceRatio}
-                        onResizeStart={startSourceResize}
-                        onSave={updateBlock}
-                        onDelete={removeBlock}
-                      />
-                    ))}
-                  </div>
-                ) : selectedGraphEdge ? (
-                  <div className="rounded-[24px] border border-white bg-white/72 p-6 text-sm text-ink/65">
-                    <p className="text-base font-semibold text-ink">Graph Relation</p>
-                    <p className="mt-2">Type: {selectedGraphEdge.relationType}</p>
-                    <p className="mt-1">Direction: {selectedGraphEdge.direction}</p>
-                    <p className="mt-1">Label: {selectedGraphEdge.label ?? "(none)"}</p>
-                    <p className="mt-4 text-ink/55">Use Select mode and the delete relation button in the graph toolbar if you want to remove it.</p>
-                  </div>
-                ) : (
-                  <div className="rounded-[24px] border border-dashed border-moss/30 bg-white/70 p-6 text-sm text-ink/65">
-                    Select a node in the graph or the left-side index to edit its Markdown blocks, or select a semantic graph edge to inspect it.
-                  </div>
-                )}
-              </div>
+                      {activeNode.blocks.map((block) => (
+                        <BlockEditorCard
+                          key={block.id}
+                          block={block}
+                          sourceRatio={sourceRatio}
+                          onResizeStart={startSourceResize}
+                          onSave={updateBlock}
+                          onDelete={removeBlock}
+                        />
+                      ))}
+                    </div>
+                  ) : selectedGraphEdge ? (
+                    <div className="rounded-[24px] border border-white bg-white/72 p-6 text-sm text-ink/65">
+                      <p className="text-base font-semibold text-ink">Graph Relation</p>
+                      <p className="mt-2">Type: {selectedGraphEdge.relationType}</p>
+                      <p className="mt-1">Direction: {selectedGraphEdge.direction}</p>
+                      <p className="mt-1">Label: {selectedGraphEdge.label ?? "(none)"}</p>
+                      <p className="mt-4 text-ink/55">Use Select mode and the delete relation button in the graph toolbar if you want to remove it.</p>
+                    </div>
+                  ) : (
+                    <div className="rounded-[24px] border border-dashed border-moss/30 bg-white/70 p-6 text-sm text-ink/65">
+                      Select a node in the graph or the left-side index to edit its Markdown blocks, or select a semantic graph edge to inspect it.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </section>
         </section>

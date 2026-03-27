@@ -14,28 +14,33 @@ model Project {
   updatedAt  DateTime    @updatedAt
   nodes      Node[]
   graphEdges GraphEdge[]
+  sessions   Session[]
+  evidences  Evidence[]
 }
 
 model Node {
-  id             String      @id @default(cuid())
-  projectId      String
-  project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  parentId       String?
-  parent         Node?       @relation("NodeTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children       Node[]      @relation("NodeTree")
-  title          String
-  order          Int         @default(0)
-  x              Float?
-  y              Float?
-  graphWidth     Float?
-  graphHeight    Float?
-  graphShape     String      @default("rounded")
-  manualEditedAt DateTime?
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
-  blocks         Block[]
-  outgoingEdges  GraphEdge[] @relation("GraphEdgeSource")
-  incomingEdges  GraphEdge[] @relation("GraphEdgeTarget")
+  id                String             @id @default(cuid())
+  projectId         String
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentId          String?
+  parent            Node?              @relation("NodeTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children          Node[]             @relation("NodeTree")
+  title             String
+  order             Int                @default(0)
+  x                 Float?
+  y                 Float?
+  graphWidth        Float?
+  graphHeight       Float?
+  graphShape        String             @default("rounded")
+  manualEditedAt    DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  blocks            Block[]
+  outgoingEdges     GraphEdge[]        @relation("GraphEdgeSource")
+  incomingEdges     GraphEdge[]        @relation("GraphEdgeTarget")
+  sessions          Session[]          @relation("SessionPrimaryNode")
+  attachedArtifacts SessionArtifact[]  @relation("SessionArtifactNode")
+  evidenceLinks     NodeEvidenceLink[]
 
   @@index([projectId, parentId, order])
 }
@@ -69,4 +74,92 @@ model GraphEdge {
   @@index([projectId, relationType])
   @@index([sourceNodeId, targetNodeId])
   @@unique([projectId, sourceNodeId, targetNodeId, relationType, direction])
+}
+
+model Evidence {
+  id         String             @id @default(cuid())
+  projectId  String
+  project    Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title      String
+  kind       String             @default("imported_material")
+  content    String
+  sourcePath String?
+  sourceUrl  String?
+  mimeType   String?
+  metadata   String?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+  links      NodeEvidenceLink[]
+
+  @@index([projectId, kind, updatedAt])
+}
+
+model NodeEvidenceLink {
+  id         String   @id @default(cuid())
+  nodeId     String
+  node       Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  evidenceId String
+  evidence   Evidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  role       String   @default("supports")
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([nodeId, createdAt])
+  @@index([evidenceId, createdAt])
+  @@unique([nodeId, evidenceId, role])
+}
+
+model Session {
+  id               String            @id @default(cuid())
+  projectId        String
+  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  primaryNodeId    String?
+  primaryNode      Node?             @relation("SessionPrimaryNode", fields: [primaryNodeId], references: [id], onDelete: SetNull)
+  title            String
+  providerKey      String            @default("mock")
+  scopeMode        String            @default("node+graph")
+  status           String            @default("active")
+  retrievedContext String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  messages         Message[]
+  artifacts        SessionArtifact[]
+
+  @@index([projectId, primaryNodeId, updatedAt])
+}
+
+model Message {
+  id              String             @id @default(cuid())
+  sessionId       String
+  session         Session            @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role            String
+  content         String
+  providerKey     String?
+  providerName    String?
+  metadata        String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  sourceArtifacts SessionArtifact[]  @relation("ArtifactSourceMessage")
+
+  @@index([sessionId, createdAt])
+}
+
+model SessionArtifact {
+  id              String    @id @default(cuid())
+  sessionId       String
+  session         Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sourceMessageId String?
+  sourceMessage   Message?  @relation("ArtifactSourceMessage", fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  nodeId          String?
+  node            Node?     @relation("SessionArtifactNode", fields: [nodeId], references: [id], onDelete: SetNull)
+  title           String
+  content         String
+  kind            String    @default("note")
+  status          String    @default("virtual")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([sessionId, createdAt])
+  @@index([nodeId, createdAt])
 }
