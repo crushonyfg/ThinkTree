@@ -1,5 +1,6 @@
 ﻿import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { appendChangeLog } from "@/lib/change-log";
 
 type CreateGraphEdgeBody = {
   projectId?: string;
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
     where: {
       id: { in: [sourceNodeId, targetNodeId] }
     },
-    select: { id: true, projectId: true }
+    select: { id: true, projectId: true, title: true }
   });
 
   if (nodes.length !== 2 || nodes.some((node) => node.projectId !== body.projectId)) {
@@ -51,6 +52,25 @@ export async function POST(request: Request) {
         relationType,
         direction,
         label: body.label?.trim() || null
+      }
+    });
+
+    const sourceNode = nodes.find((node) => node.id === sourceNodeId);
+    const targetNode = nodes.find((node) => node.id === targetNodeId);
+    await appendChangeLog(prisma, {
+      projectId: body.projectId,
+      actorType: "user",
+      actionType: "create",
+      entityType: "graph_edge",
+      targetId: edge.id,
+      targetLabel: `${sourceNode?.title ?? sourceNodeId} -> ${targetNode?.title ?? targetNodeId}`,
+      summary: `Created a ${relationType} relation between \"${sourceNode?.title ?? sourceNodeId}\" and \"${targetNode?.title ?? targetNodeId}\".`,
+      afterState: {
+        sourceNodeId,
+        targetNodeId,
+        relationType,
+        direction,
+        label: edge.label
       }
     });
 

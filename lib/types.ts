@@ -1,4 +1,4 @@
-export type BlockRecord = {
+﻿export type BlockRecord = {
   id: string;
   nodeId: string;
   content: string;
@@ -17,6 +17,11 @@ export type SessionArtifactKind = "note" | "summary" | "question" | "equation" |
 export type SessionArtifactStatus = "virtual" | "promoted" | "discarded";
 export type EvidenceKind = "file_ref" | "path_ref" | "imported_material" | "chat_excerpt" | "external_link";
 export type EvidenceLinkRole = "supports" | "context" | "reference" | "derived";
+export type EvidenceStorageMode = "inline" | "linked_file" | "external_link" | "managed_file";
+export type PatchProposalStatus = "pending_review" | "applied" | "rejected";
+export type PatchSourceType = "manual" | "session" | "tooling";
+export type PatchEntityType = "node" | "block" | "graph_edge" | "evidence" | "evidence_link";
+export type PatchActionType = "create" | "update" | "delete" | "attach" | "detach";
 
 export type GraphEdgeRecord = {
   id: string;
@@ -72,21 +77,77 @@ export type EvidenceRecord = {
   projectId: string;
   title: string;
   kind: EvidenceKind | string;
+  storageMode: EvidenceStorageMode | string;
   content: string;
   sourcePath: string | null;
   sourceUrl: string | null;
   mimeType: string | null;
   metadata: string | null;
+  x: number | null;
+  y: number | null;
+  managedPath: string | null;
+  originalFilename: string | null;
+  fileSizeBytes: number | null;
+  fileExists: boolean | null;
+  downloadUrl: string | null;
+  contentUrl: string | null;
   createdAt: string;
   updatedAt: string;
   linkedNodeCount: number;
   links: EvidenceLinkRecord[];
 };
 
+export type PatchOperationRecord = {
+  id: string;
+  proposalId: string;
+  order: number;
+  entityType: PatchEntityType | string;
+  actionType: PatchActionType | string;
+  targetId: string | null;
+  payload: unknown;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PatchProposalSummary = {
+  id: string;
+  projectId: string;
+  title: string;
+  summary: string | null;
+  status: PatchProposalStatus | string;
+  sourceType: PatchSourceType | string;
+  sourceSessionId: string | null;
+  sourceEvidenceId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  operationCount: number;
+};
+
+export type PatchProposalDetail = PatchProposalSummary & {
+  operations: PatchOperationRecord[];
+};
+
+export type ChangeLogEntryRecord = {
+  id: string;
+  projectId: string;
+  patchProposalId: string | null;
+  actorType: string;
+  actionType: string;
+  entityType: string;
+  targetId: string | null;
+  targetLabel: string | null;
+  summary: string;
+  beforeState: unknown;
+  afterState: unknown;
+  metadata: unknown;
+  createdAt: string;
+};
+
 export type ToolContextNodeRecord = {
   id: string;
   title: string;
   path: string;
+  summary: string | null;
   excerpt: string;
 };
 
@@ -100,6 +161,8 @@ export type ToolContextEvidenceRecord = {
   id: string;
   title: string;
   kind: EvidenceKind | string;
+  storageMode: EvidenceStorageMode | string;
+  originalFilename: string | null;
   excerpt: string;
   sourcePath: string | null;
   sourceUrl: string | null;
@@ -110,8 +173,9 @@ export type ToolNodeSearchResult = {
   nodeId: string;
   title: string;
   path: string;
+  summary: string | null;
   excerpt: string;
-  matchIn: "title" | "block" | "both";
+  matchIn: "title" | "summary" | "block" | "multiple";
 };
 
 export type ToolTreeNodeRecord = {
@@ -120,6 +184,7 @@ export type ToolTreeNodeRecord = {
   path: string;
   parentId: string | null;
   order: number;
+  summary: string | null;
   excerpt: string;
   blockCount: number;
   childCount: number;
@@ -155,6 +220,7 @@ export type TreeNode = {
   projectId: string;
   parentId: string | null;
   title: string;
+  summary: string | null;
   order: number;
   x: number | null;
   y: number | null;

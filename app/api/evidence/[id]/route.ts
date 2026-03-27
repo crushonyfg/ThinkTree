@@ -1,7 +1,9 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildNodePathLookup } from "@/lib/node-paths";
-import { normalizeEvidenceKind, serializeEvidence } from "@/lib/evidence-records";
+import { appendChangeLog } from "@/lib/change-log";
+import { inferEvidenceStorageMode, normalizeEvidenceKind, serializeEvidence } from "@/lib/evidence-records";
+import { removeManagedEvidenceArtifacts } from "@/lib/evidence-storage";
 
 type RouteContext = {
   params: {
@@ -45,7 +47,7 @@ export async function GET(_: Request, { params }: RouteContext) {
   }
 
   const pathLookup = await buildPathLookup(evidence.projectId);
-  return NextResponse.json(serializeEvidence(evidence, pathLookup));
+  return NextResponse.json(await serializeEvidence(evidence, pathLookup));
 }
 
 export async function PATCH(request: Request, { params }: RouteContext) {
@@ -57,6 +59,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     sourceUrl?: string | null;
     mimeType?: string | null;
     metadata?: string | null;
+    x?: number | null;
+    y?: number | null;
   };
 
   const currentEvidence = await prisma.evidence.findUnique({
@@ -67,16 +71,27 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     return NextResponse.json({ message: "Evidence not found" }, { status: 404 });
   }
 
+  const nextSourcePath = body.sourcePath === undefined ? currentEvidence.sourcePath : body.sourcePath?.trim() || null;
+  const nextSourceUrl = body.sourceUrl === undefined ? currentEvidence.sourceUrl : body.sourceUrl?.trim() || null;
+
   const evidence = await prisma.evidence.update({
     where: { id: params.id },
     data: {
       title: body.title?.trim() || currentEvidence.title,
       kind: body.kind ? normalizeEvidenceKind(body.kind) : currentEvidence.kind,
+      storageMode: inferEvidenceStorageMode({
+        currentMode: currentEvidence.storageMode,
+        sourcePath: nextSourcePath,
+        sourceUrl: nextSourceUrl,
+        managedPath: currentEvidence.managedPath
+      }),
       content: body.content === undefined ? currentEvidence.content : body.content,
-      sourcePath: body.sourcePath === undefined ? currentEvidence.sourcePath : body.sourcePath?.trim() || null,
-      sourceUrl: body.sourceUrl === undefined ? currentEvidence.sourceUrl : body.sourceUrl?.trim() || null,
+      sourcePath: nextSourcePath,
+      sourceUrl: nextSourceUrl,
       mimeType: body.mimeType === undefined ? currentEvidence.mimeType : body.mimeType?.trim() || null,
-      metadata: body.metadata === undefined ? currentEvidence.metadata : body.metadata?.trim() || null
+      metadata: body.metadata === undefined ? currentEvidence.metadata : body.metadata?.trim() || null,
+      x: body.x === undefined ? currentEvidence.x : body.x,
+      y: body.y === undefined ? currentEvidence.y : body.y
     },
     include: {
       links: {
@@ -93,15 +108,48 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     }
   });
 
+  await appendChangeLog(prisma, {
+    projectId: evidence.projectId,
+    actorType: "user",
+    actionType: "update",
+    entityType: "evidence",
+    targetId: evidence.id,
+    targetLabel: evidence.title,
+    summary: `Updated evidence \"${evidence.title}\".`,
+    beforeState: {
+      title: currentEvidence.title,
+      kind: currentEvidence.kind,
+      storageMode: currentEvidence.storageMode,
+      sourcePath: currentEvidence.sourcePath,
+      sourceUrl: currentEvidence.sourceUrl,
+      content: currentEvidence.content
+    },
+    afterState: {
+      title: evidence.title,
+      kind: evidence.kind,
+      storageMode: evidence.storageMode,
+      sourcePath: evidence.sourcePath,
+      sourceUrl: evidence.sourceUrl,
+      content: evidence.content
+    }
+  });
+
   const pathLookup = await buildPathLookup(evidence.projectId);
-  return NextResponse.json(serializeEvidence(evidence, pathLookup));
+  return NextResponse.json(await serializeEvidence(evidence, pathLookup));
 }
 
 export async function DELETE(_: Request, { params }: RouteContext) {
   const evidence = await prisma.evidence.findUnique({
     where: { id: params.id },
     select: {
-      id: true
+      id: true,
+      projectId: true,
+      title: true,
+      kind: true,
+      storageMode: true,
+      sourcePath: true,
+      sourceUrl: true,
+      managedPath: true
     }
   });
 
@@ -111,6 +159,29 @@ export async function DELETE(_: Request, { params }: RouteContext) {
 
   await prisma.evidence.delete({
     where: { id: params.id }
+  });
+
+  await removeManagedEvidenceArtifacts({
+    projectId: evidence.projectId,
+    evidenceId: evidence.id,
+    managedPath: evidence.managedPath
+  });
+
+  await appendChangeLog(prisma, {
+    projectId: evidence.projectId,
+    actorType: "user",
+    actionType: "delete",
+    entityType: "evidence",
+    targetId: evidence.id,
+    targetLabel: evidence.title,
+    summary: `Deleted evidence \"${evidence.title}\".`,
+    beforeState: {
+      title: evidence.title,
+      kind: evidence.kind,
+      storageMode: evidence.storageMode,
+      sourcePath: evidence.sourcePath,
+      sourceUrl: evidence.sourceUrl
+    }
   });
 
   return NextResponse.json({ ok: true });

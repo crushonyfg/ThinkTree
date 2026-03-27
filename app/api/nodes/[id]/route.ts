@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { appendChangeLog } from "@/lib/change-log";
 import { clampIndex, ensureValidNodeMove, reindexSiblings } from "@/lib/tree";
 
 type RouteContext = {
@@ -28,9 +29,36 @@ function normalizeShape(value: string | undefined, fallback: string) {
   return value === "square" || value === "pill" ? value : "rounded";
 }
 
+function buildNodeState(node: {
+  id: string;
+  title: string;
+  summary: string | null;
+  parentId: string | null;
+  order: number;
+  x: number | null;
+  y: number | null;
+  graphWidth: number | null;
+  graphHeight: number | null;
+  graphShape: string;
+}) {
+  return {
+    id: node.id,
+    title: node.title,
+    summary: node.summary,
+    parentId: node.parentId,
+    order: node.order,
+    x: node.x,
+    y: node.y,
+    graphWidth: node.graphWidth,
+    graphHeight: node.graphHeight,
+    graphShape: node.graphShape
+  };
+}
+
 export async function PATCH(request: Request, { params }: RouteContext) {
   const body = (await request.json()) as {
     title?: string;
+    summary?: string | null;
     parentId?: string | null;
     order?: number;
     x?: number | null;
@@ -49,7 +77,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   }
 
   const nextParentId = body.parentId === undefined ? currentNode.parentId : body.parentId;
-  const nextTitle = body.title?.trim() || currentNode.title;
+  const nextTitle = body.title === undefined ? currentNode.title : body.title?.trim() || currentNode.title;
+  const nextSummary = body.summary === undefined ? currentNode.summary : body.summary?.trim() || null;
   const nextX = body.x === undefined ? currentNode.x : body.x;
   const nextY = body.y === undefined ? currentNode.y : body.y;
   const nextGraphWidth = normalizeDimension(body.graphWidth, currentNode.graphWidth, 180, 420);
@@ -69,22 +98,38 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     }
   }
 
+  const beforeState = buildNodeState(currentNode);
+
   if (!moveRequested) {
     const node = await prisma.node.update({
       where: { id: params.id },
       data: {
         title: nextTitle,
+        summary: nextSummary,
         x: nextX,
         y: nextY,
         graphWidth: nextGraphWidth,
         graphHeight: nextGraphHeight,
-        graphShape: nextGraphShape
+        graphShape: nextGraphShape,
+        manualEditedAt: new Date()
       },
       include: {
         blocks: {
           orderBy: { createdAt: "asc" }
         }
       }
+    });
+
+    await appendChangeLog(prisma, {
+      projectId: currentNode.projectId,
+      actorType: "user",
+      actionType: "update",
+      entityType: "node",
+      targetId: node.id,
+      targetLabel: node.title,
+      summary: `Updated node \"${node.title}\".`,
+      beforeState,
+      afterState: buildNodeState(node)
     });
 
     return NextResponse.json(node);
@@ -140,11 +185,13 @@ export async function PATCH(request: Request, { params }: RouteContext) {
                   parentId: nextParentId,
                   order: index,
                   title: nextTitle,
+                  summary: nextSummary,
                   x: nextX,
                   y: nextY,
                   graphWidth: nextGraphWidth,
                   graphHeight: nextGraphHeight,
-                  graphShape: nextGraphShape
+                  graphShape: nextGraphShape,
+                  manualEditedAt: new Date()
                 }
               : { order: index }
         })
@@ -161,6 +208,23 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     });
   });
 
+  if (node) {
+    await appendChangeLog(prisma, {
+      projectId: currentNode.projectId,
+      actorType: "user",
+      actionType: nextParentId !== currentNode.parentId ? "move" : "update",
+      entityType: "node",
+      targetId: node.id,
+      targetLabel: node.title,
+      summary:
+        nextParentId !== currentNode.parentId
+          ? `Moved node \"${node.title}\" to a new parent.`
+          : `Updated node \"${node.title}\".`,
+      beforeState,
+      afterState: buildNodeState(node)
+    });
+  }
+
   return NextResponse.json(node);
 }
 
@@ -173,11 +237,24 @@ export async function DELETE(_: Request, { params }: RouteContext) {
     return NextResponse.json({ message: "Node not found" }, { status: 404 });
   }
 
+  const beforeState = buildNodeState(node);
+
   await prisma.node.delete({
     where: { id: params.id }
   });
 
   await reindexSiblings(prisma, node.projectId, node.parentId);
+
+  await appendChangeLog(prisma, {
+    projectId: node.projectId,
+    actorType: "user",
+    actionType: "delete",
+    entityType: "node",
+    targetId: node.id,
+    targetLabel: node.title,
+    summary: `Deleted node \"${node.title}\".`,
+    beforeState
+  });
 
   return NextResponse.json({ ok: true });
 }

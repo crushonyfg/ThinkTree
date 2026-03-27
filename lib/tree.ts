@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+﻿import type { PrismaClient } from "@prisma/client";
 import type { TreeNode } from "@/lib/types";
 
 type FlatNode = {
@@ -6,6 +6,7 @@ type FlatNode = {
   projectId: string;
   parentId: string | null;
   title: string;
+  summary: string | null;
   order: number;
   x: number | null;
   y: number | null;
@@ -35,6 +36,7 @@ export function buildTree(nodes: FlatNode[]): TreeNode[] {
       projectId: node.projectId,
       parentId: node.parentId,
       title: node.title,
+      summary: node.summary,
       order: node.order,
       x: node.x,
       y: node.y,

@@ -1,11 +1,13 @@
 ﻿import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import clsx from "clsx";
-import type { GraphEdgeRecord, TreeNode } from "@/lib/types";
-import type { GraphInteractionMode, GraphNodeDisplay, GraphPoint, OutlineEntry } from "./utils";
+import { FileText, Folder, Globe, Quote } from "lucide-react";
+import type { EvidenceRecord, GraphEdgeRecord, TreeNode } from "@/lib/types";
+import type { GraphCard, GraphInteractionMode, GraphNodeDisplay, GraphPoint, OutlineEntry } from "./utils";
 import { buildGraphScene, clampValue } from "./utils";
 
 type DragState = {
-  nodeId: string;
+  cardId: string;
+  cardKind: "node" | "evidence";
   startClientX: number;
   startClientY: number;
   startX: number;
@@ -25,36 +27,76 @@ const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 1.85;
 const ZOOM_STEP = 0.1;
 
+function getEvidenceIcon(kind: GraphCard["evidenceKind"]) {
+  switch (kind) {
+    case "path_ref":
+      return Folder;
+    case "external_link":
+      return Globe;
+    case "chat_excerpt":
+      return Quote;
+    default:
+      return FileText;
+  }
+}
+
+function formatEvidenceKind(kind: GraphCard["evidenceKind"]) {
+  return (kind ?? "evidence").replace(/_/g, " ");
+}
+
+function getEvidenceMeta(card: GraphCard) {
+  if (card.storageMode === "managed_file") {
+    return card.fileExists ? "managed copy available" : "managed copy missing";
+  }
+  if (card.storageMode === "external_link") {
+    return "external reference";
+  }
+  if (card.storageMode === "linked_file") {
+    return "linked path reference";
+  }
+  return formatEvidenceKind(card.evidenceKind);
+}
+
 export function GraphCanvas({
   tree,
   graphEdges,
+  evidences,
   activeNodeId,
   selectedEdgeId,
+  selectedEvidenceId,
   pendingConnectionSourceId,
   interactionMode,
   outlineLookup,
   onSelectNode,
+  onSelectEvidence,
   onSelectEdge,
   onSetPendingConnectionSource,
   onCreateConnection,
   onPersistNodePosition,
+  onPersistEvidencePosition,
   nodeDisplayOverrides,
-  containerRef
+  containerRef,
+  showEvidence
 }: {
   tree: TreeNode[];
   graphEdges: GraphEdgeRecord[];
+  evidences: EvidenceRecord[];
   activeNodeId: string | null;
   selectedEdgeId: string | null;
+  selectedEvidenceId: string | null;
   pendingConnectionSourceId: string | null;
   interactionMode: GraphInteractionMode;
   outlineLookup: Map<string, OutlineEntry>;
   onSelectNode: (nodeId: string | null) => void;
+  onSelectEvidence: (evidenceId: string | null) => void;
   onSelectEdge: (edgeId: string | null) => void;
   onSetPendingConnectionSource: (nodeId: string | null) => void;
   onCreateConnection: (sourceNodeId: string, targetNodeId: string, mode: GraphInteractionMode) => Promise<void>;
   onPersistNodePosition: (nodeId: string, position: GraphPoint) => Promise<void>;
+  onPersistEvidencePosition: (evidenceId: string, position: GraphPoint) => Promise<void>;
   nodeDisplayOverrides?: Record<string, GraphNodeDisplay>;
   containerRef: RefObject<HTMLDivElement>;
+  showEvidence: boolean;
 }) {
   const [localPositions, setLocalPositions] = useState<Record<string, GraphPoint>>({});
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -65,11 +107,12 @@ export function GraphCanvas({
   const previousCardSignatureRef = useRef<string>("");
 
   useEffect(() => {
-    const validIds = new Set(
-      tree.flatMap(function collect(node: TreeNode): string[] {
+    const validIds = new Set([
+      ...tree.flatMap(function collect(node: TreeNode): string[] {
         return [node.id, ...node.children.flatMap(collect)];
-      })
-    );
+      }),
+      ...evidences.map((evidence) => evidence.id)
+    ]);
 
     setLocalPositions((current) => {
       const nextEntries = Object.entries(current).filter(([nodeId]) => validIds.has(nodeId));
@@ -78,7 +121,7 @@ export function GraphCanvas({
       }
       return Object.fromEntries(nextEntries);
     });
-  }, [tree]);
+  }, [evidences, tree]);
 
   const scene = useMemo(
     () =>
@@ -88,9 +131,12 @@ export function GraphCanvas({
         graphEdges,
         activeNodeId,
         selectedEdgeId,
+        selectedEvidenceId,
         pendingConnectionSourceId,
         positionOverrides: localPositions,
-        displayOverrides: nodeDisplayOverrides
+        displayOverrides: nodeDisplayOverrides,
+        evidences,
+        showEvidence
       }),
     [
       tree,
@@ -98,9 +144,12 @@ export function GraphCanvas({
       graphEdges,
       activeNodeId,
       selectedEdgeId,
+      selectedEvidenceId,
       pendingConnectionSourceId,
       localPositions,
-      nodeDisplayOverrides
+      nodeDisplayOverrides,
+      evidences,
+      showEvidence
     ]
   );
 
@@ -171,7 +220,7 @@ export function GraphCanvas({
 
       setLocalPositions((current) => ({
         ...current,
-        [dragState.nodeId]: nextPosition
+        [dragState.cardId]: nextPosition
       }));
 
       if (!dragState.moved && (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3)) {
@@ -180,14 +229,18 @@ export function GraphCanvas({
     };
 
     const handleUp = () => {
-      const finalPosition = localPositions[dragState.nodeId] ?? {
+      const finalPosition = localPositions[dragState.cardId] ?? {
         x: dragState.startX,
         y: dragState.startY
       };
 
       if (dragState.moved) {
-        suppressClickNodeIdRef.current = dragState.nodeId;
-        void onPersistNodePosition(dragState.nodeId, finalPosition);
+        suppressClickNodeIdRef.current = dragState.cardId;
+        if (dragState.cardKind === "evidence") {
+          void onPersistEvidencePosition(dragState.cardId, finalPosition);
+        } else {
+          void onPersistNodePosition(dragState.cardId, finalPosition);
+        }
       }
 
       setDragState(null);
@@ -208,7 +261,7 @@ export function GraphCanvas({
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };
-  }, [dragState, interactionMode, localPositions, onPersistNodePosition, scene.minX, scene.minY, zoom]);
+  }, [dragState, interactionMode, localPositions, onPersistEvidencePosition, onPersistNodePosition, scene.minX, scene.minY, zoom]);
 
   useEffect(() => {
     if (!panState) {
@@ -271,30 +324,39 @@ export function GraphCanvas({
   const scaledWidth = Math.max(width * zoom, viewportWidth, 920);
   const scaledHeight = Math.max(height * zoom, viewportHeight, 640);
 
-  const handleNodeClick = (nodeId: string) => {
-    if (suppressClickNodeIdRef.current === nodeId) {
+  const handleCardClick = (card: GraphCard) => {
+    if (suppressClickNodeIdRef.current === card.id) {
       suppressClickNodeIdRef.current = null;
       return;
     }
 
+    if (card.kind === "evidence") {
+      onSelectEvidence(card.id);
+      onSelectEdge(null);
+      onSetPendingConnectionSource(null);
+      return;
+    }
+
+    onSelectEvidence(null);
+
     if (interactionMode === "select") {
-      onSelectNode(nodeId);
+      onSelectNode(card.id);
       onSelectEdge(null);
       return;
     }
 
     if (!pendingConnectionSourceId) {
-      onSetPendingConnectionSource(nodeId);
-      onSelectNode(nodeId);
+      onSetPendingConnectionSource(card.id);
+      onSelectNode(card.id);
       return;
     }
 
-    if (pendingConnectionSourceId === nodeId) {
+    if (pendingConnectionSourceId === card.id) {
       onSetPendingConnectionSource(null);
       return;
     }
 
-    void onCreateConnection(pendingConnectionSourceId, nodeId, interactionMode);
+    void onCreateConnection(pendingConnectionSourceId, card.id, interactionMode);
   };
 
   return (
@@ -317,6 +379,7 @@ export function GraphCanvas({
 
         if (interactionMode === "select") {
           onSelectEdge(null);
+          onSelectEvidence(null);
         }
         onSetPendingConnectionSource(null);
       }}
@@ -411,32 +474,46 @@ export function GraphCanvas({
               <marker id="graph-edge-arrow-active" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
                 <path d="M 0 0 L 12 6 L 0 12 z" fill="#26413c" />
               </marker>
+              <marker id="evidence-edge-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#5f7a70" />
+              </marker>
+              <marker id="evidence-edge-arrow-active" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#26413c" />
+              </marker>
             </defs>
 
             {scene.edges.map((edge) => {
-              const labelText = edge.label ?? (edge.variant === "graph" ? edge.relationType : null);
+              const labelText = edge.label ?? (edge.variant === "tree" ? null : edge.relationType);
               const stroke =
                 edge.variant === "tree"
                   ? edge.active
                     ? "#26413c"
                     : "rgba(38, 65, 60, 0.36)"
-                  : edge.active
-                    ? "#26413c"
-                    : "rgba(140, 103, 68, 0.78)";
+                  : edge.variant === "graph"
+                    ? edge.active
+                      ? "#26413c"
+                      : "rgba(140, 103, 68, 0.78)"
+                    : edge.active
+                      ? "#26413c"
+                      : "rgba(95, 122, 112, 0.68)";
               const markerId =
                 edge.variant === "tree"
                   ? "tree-edge-arrow"
-                  : edge.active
-                    ? "graph-edge-arrow-active"
-                    : "graph-edge-arrow";
+                  : edge.variant === "graph"
+                    ? edge.active
+                      ? "graph-edge-arrow-active"
+                      : "graph-edge-arrow"
+                    : edge.active
+                      ? "evidence-edge-arrow-active"
+                      : "evidence-edge-arrow";
 
               return (
                 <g key={edge.id}>
                   <path
                     d={edge.d}
                     stroke={stroke}
-                    strokeWidth={edge.variant === "tree" ? 2.4 : edge.active ? 3 : 2.5}
-                    strokeDasharray={edge.variant === "graph" ? "10 8" : undefined}
+                    strokeWidth={edge.variant === "tree" ? 2.4 : edge.variant === "graph" ? (edge.active ? 3 : 2.5) : edge.active ? 2.6 : 2.1}
+                    strokeDasharray={edge.variant === "graph" ? "10 8" : edge.variant === "evidence" ? "4 6" : undefined}
                     markerStart={edge.variant === "graph" && edge.direction === "bidirectional" ? `url(#${markerId})` : undefined}
                     markerEnd={`url(#${markerId})`}
                     fill="none"
@@ -447,6 +524,7 @@ export function GraphCanvas({
                       }
                       event.stopPropagation();
                       onSelectEdge(edge.id);
+                      onSelectEvidence(null);
                       onSelectNode(null);
                       onSetPendingConnectionSource(null);
                     }}
@@ -482,59 +560,87 @@ export function GraphCanvas({
             })}
           </svg>
 
-          {scene.cards.map((card) => (
-            <button
-              key={card.id}
-              type="button"
-              data-node-id={card.id}
-              onClick={(event) => {
-                event.stopPropagation();
-                handleNodeClick(card.id);
-              }}
-              onMouseDown={(event) => {
-                if (event.button !== 0 || interactionMode !== "select") {
-                  return;
-                }
+          {scene.cards.map((card) => {
+            const EvidenceIcon = getEvidenceIcon(card.evidenceKind);
 
-                event.stopPropagation();
-                setDragState({
-                  nodeId: card.id,
-                  startClientX: event.clientX,
-                  startClientY: event.clientY,
-                  startX: card.x,
-                  startY: card.y,
-                  moved: false
-                });
-              }}
-              className={clsx(
-                "absolute border px-4 py-4 text-left transition duration-150",
-                interactionMode === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
-                card.active
-                  ? "border-pine bg-[#eef4ef] shadow-[0_18px_40px_rgba(38,65,60,0.18)]"
-                  : card.pending
-                    ? "border-[#8c6744] bg-[#fff6ec] shadow-[0_16px_38px_rgba(140,103,68,0.18)]"
-                    : "border-moss/20 bg-white shadow-[0_10px_28px_rgba(16,20,24,0.12)] hover:border-moss/40 hover:shadow-[0_14px_34px_rgba(16,20,24,0.16)]"
-              )}
-              style={{
-                left: card.x,
-                top: card.y,
-                width: card.width,
-                height: card.height,
-                borderRadius: card.shape === "pill" ? 999 : card.shape === "square" ? 12 : 24
-              }}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <span className="rounded-full bg-ink px-2.5 py-1 text-[11px] font-semibold tracking-[0.16em] text-white">
-                  {card.path}
-                </span>
-                <span className="text-[11px] uppercase tracking-[0.16em] text-ink/45">L{card.depth + 1}</span>
-              </div>
-              <div className="mt-4 text-sm font-semibold leading-5 text-ink">{card.title}</div>
-              <div className="mt-3 text-xs text-ink/55">
-                {card.childrenCount} children - {card.blockCount} block{card.blockCount === 1 ? "" : "s"}
-              </div>
-            </button>
-          ))}
+            return (
+              <button
+                key={card.id}
+                type="button"
+                data-node-id={card.kind === "node" ? card.id : undefined}
+                data-evidence-id={card.kind === "evidence" ? card.id : undefined}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  handleCardClick(card);
+                }}
+                onMouseDown={(event) => {
+                  if (event.button !== 0 || interactionMode !== "select" || !card.draggable) {
+                    return;
+                  }
+
+                  event.stopPropagation();
+                  setDragState({
+                    cardId: card.id,
+                    cardKind: card.kind,
+                    startClientX: event.clientX,
+                    startClientY: event.clientY,
+                    startX: card.x,
+                    startY: card.y,
+                    moved: false
+                  });
+                }}
+                className={clsx(
+                  "absolute border px-4 py-4 text-left transition duration-150",
+                  card.draggable && interactionMode === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+                  card.kind === "node"
+                    ? card.active
+                      ? "border-pine bg-[#eef4ef] shadow-[0_18px_40px_rgba(38,65,60,0.18)]"
+                      : card.pending
+                        ? "border-[#8c6744] bg-[#fff6ec] shadow-[0_16px_38px_rgba(140,103,68,0.18)]"
+                        : "border-moss/20 bg-white shadow-[0_10px_28px_rgba(16,20,24,0.12)] hover:border-moss/40 hover:shadow-[0_14px_34px_rgba(16,20,24,0.16)]"
+                    : card.active
+                      ? "border-[#8c6744] bg-[#fff5e6] shadow-[0_18px_40px_rgba(140,103,68,0.20)]"
+                      : "border-[#d8bf9e] bg-[#fffaf1] shadow-[0_10px_28px_rgba(140,103,68,0.12)] hover:border-[#8c6744]/60 hover:shadow-[0_14px_34px_rgba(140,103,68,0.18)]"
+                )}
+                style={{
+                  left: card.x,
+                  top: card.y,
+                  width: card.width,
+                  height: card.height,
+                  borderRadius: card.shape === "pill" ? 999 : card.shape === "square" ? 12 : 24
+                }}
+              >
+                {card.kind === "node" ? (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="rounded-full bg-ink px-2.5 py-1 text-[11px] font-semibold tracking-[0.16em] text-white">
+                        {card.path}
+                      </span>
+                      <span className="text-[11px] uppercase tracking-[0.16em] text-ink/45">L{card.depth + 1}</span>
+                    </div>
+                    <div className="mt-4 text-sm font-semibold leading-5 text-ink">{card.title}</div>
+                    <div className="mt-3 text-xs text-ink/55">
+                      {card.childrenCount} children - {card.blockCount} block{card.blockCount === 1 ? "" : "s"}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#8c6744] px-2.5 py-1 text-[11px] font-semibold tracking-[0.14em] text-white">
+                        <EvidenceIcon size={12} />
+                        Evidence
+                      </span>
+                      <span className="text-[11px] uppercase tracking-[0.16em] text-ink/45">{formatEvidenceKind(card.evidenceKind)}</span>
+                    </div>
+                    <div className="mt-3 text-sm font-semibold leading-5 text-ink">{card.title}</div>
+                    <div className="mt-2 text-xs leading-5 text-ink/55">
+                      {card.linkedNodeCount} linked node{card.linkedNodeCount === 1 ? "" : "s"} - {getEvidenceMeta(card)}
+                    </div>
+                  </>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

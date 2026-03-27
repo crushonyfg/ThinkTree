@@ -2,114 +2,98 @@
 
 ## Summary
 
-This roadmap now prioritizes ThinkTree as an agent-operable knowledge system before it becomes a provider-rich chat shell.
-The core loop should be: grounded retrieval, explicit mutation surfaces, patch review, then richer in-app chat and provider expansion.
+ThinkTree now has a usable first end-to-end maintenance surface:
 
-Phase 1 is already implemented as the current tree + graph workspace.
-The immediate next milestone is Phase 2A: Evidence and Retrieval Surface.
+- the tree remains canonical and readable
+- each node has a dedicated purpose layer through `Node.summary`
+- the graph supports semantic relations and layout
+- evidence is project-scoped, reusable, and can be imported into managed project storage
+- retrieval APIs expose project context in tool-shaped form
+- patch proposals can be reviewed and accepted or rejected through a direct-review workflow
+- structured change logs now capture key manual edits and patch decisions
+
+That means the current repository has completed the foundational slice of Phase 1 plus the first implementation of evidence, retrieval, patch review, and audit logging.
+The next milestone is to add snapshots and restore on top of the new changelog layer before deeper Codex and tool-using chat automation lands.
+
+## Current State Snapshot
+
+Implemented now:
+
+- project CRUD
+- node CRUD
+- node purpose summaries
+- block CRUD
+- hybrid tree + graph workspace
+- persisted node and evidence coordinates
+- semantic graph edges separate from hierarchy
+- outline index synchronized with graph selection
+- Markdown source and preview with math rendering
+- managed evidence import and evidence graph projection
+- evidence promotion into nodes
+- retrieval APIs for tree, context, node search, and evidence search
+- reviewable patch proposals with direct review and queue-based review
+- structured change-log entries for key user actions and patch decisions
+
+Not implemented yet:
+
+- snapshots and restore
+- branch heads or branch switching
+- partial patch apply
+- editable queued proposals
+- deep visual graph diffs for review
+- zip-based portable export
+- tool-using chat on top of the retrieval and patch contract
+- Codex / skills integration over the full patch loop
 
 ## Phase 1: Current Foundation
 
 ### Goal
 
-Ship the core project workspace where hierarchy remains canonical, graph relations can coexist with it, and Markdown content is editable in a readable interface.
+Ship the core project workspace where hierarchy remains canonical, graph relations coexist with it, and Markdown content is editable in a readable interface.
 
-### Key capabilities
+### Status
+
+Implemented.
+
+### Delivered capabilities
 
 - project CRUD
 - node CRUD
 - block CRUD
 - hybrid tree + graph workspace
-- persisted node coordinates
+- persisted node coordinates and style
 - semantic graph edges separate from hierarchy
 - outline index synchronized with graph selection
 - Markdown source and preview
 - local project export and import
 - initial node-attached chat scaffold
 
-### Required schema
-
-Already present or partially present:
-
-- `Project`
-- `Node`
-- `Block`
-- `GraphEdge`
-- `Session`
-- `Message`
-- `SessionArtifact`
-
-### Backend surfaces
-
-Already present:
-
-- project APIs
-- node APIs
-- block APIs
-- graph-edge APIs
-- tree fetch API
-- local project import/export API
-- basic session/message/artifact APIs
-
-### UI surfaces
-
-Already present:
-
-- project panel
-- graph panel
-- editor panel
-- outline index
-- resizable layout
-- editor/chat toggle scaffold
-
-### Done when
-
-- a user can create a project and see a usable workspace immediately
-- nodes can be created, renamed, moved, deleted, and edited
-- graph relations can be added without breaking the tree
-- node positions persist across refresh
-- projects can be saved locally and loaded back
-
 ## Phase 2A: Evidence and Retrieval Surface
 
 ### Goal
 
 Make ThinkTree queryable and grounded before expanding provider-centric chat behavior.
-This phase should produce reusable evidence records, node-evidence linking, and stable retrieval APIs that both the UI and external agents can rely on.
 
-### Schema additions
+### Status
 
-- `Evidence`
-- `NodeEvidenceLink`
+First implementation complete.
 
-### Product defaults
+### Delivered capabilities
 
-- evidence is project-scoped and reusable across nodes
-- evidence is linked to nodes rather than duplicated into them
-- the initial evidence kinds are `file_ref`, `path_ref`, `imported_material`, `chat_excerpt`, and `external_link`
-- retrieval APIs should be shaped for tools and skills, not only for the current web UI
+- `Evidence` and `NodeEvidenceLink`
+- project-scoped reusable evidence records
+- managed evidence file import into project-local storage
+- evidence search API
+- node search API
+- tool-shaped tree API
+- tool-shaped context API
+- evidence projection into the graph
 
-### Backend surfaces
+### Remaining follow-on work
 
-- create and list evidence records
-- attach and detach evidence from nodes
-- search evidence within a project
-- search nodes within a project
-- read a project tree through a tool-oriented retrieval API
-- build a project or node retrieval context through a dedicated API
-
-### UI changes
-
-UI work is optional in this phase.
-The main requirement is that the existing app can consume the new retrieval layer later without redesigning the schema.
-
-### Done when
-
-- a project can store reusable evidence records
-- evidence can be linked to multiple nodes
-- agents can query project context without scraping UI-specific endpoints
-- agents can search nodes and evidence before proposing changes
-- chat and future tools can consume the same retrieval foundation
+- richer validation and snapshot metadata for linked external evidence
+- stronger preview support for more file types
+- portable export that includes managed evidence files
 
 ## Phase 2B: Tool and Mutation Surface
 
@@ -117,172 +101,136 @@ The main requirement is that the existing app can consume the new retrieval laye
 
 Turn ThinkTree into a system that external agents can safely operate through explicit actions rather than hidden UI workflows.
 
-### Scope
+### Status
 
-Use the existing node, block, and graph-edge mutation APIs as the initial foundation, then standardize them into tool-friendly surfaces and skills.
-Add evidence mutation alongside them.
+Foundational implementation complete.
 
-### Required capabilities
+### Delivered capabilities
 
-- read tree
-- read graph
-- inspect node context
-- search nodes
-- search evidence
-- create evidence
-- attach or detach evidence
-- create, update, move, and delete nodes
-- create, update, and delete blocks
-- create, update, and delete semantic graph edges
+- reusable retrieval endpoints for tree, nodes, evidence, and scoped context
+- dedicated node purpose summaries that make retrieval more skill-like
+- existing mutation APIs for nodes, blocks, graph edges, and evidence
+- stable request/response contracts that a future skills layer can call
 
-### Deliverables
+### Remaining deliverables
 
-- stable tool-shaped endpoints where needed
-- skills documentation for ThinkTree maintenance workflows
-- clear request and response contracts for external agents such as Codex
-- real-world maintenance tests driven through tools rather than manual UI clicking
-
-### Done when
-
-- Codex or another external agent can inspect a ThinkTree project through tools
-- the agent can propose or perform safe mutations through explicit APIs
-- a test workflow can update a real ThinkTree project from new material without UI-only steps
+- more formal product-level tool wrappers where direct app endpoints are still too UI-shaped
+- example Codex maintenance workflows against live projects
+- tighter provenance between retrieval calls and proposed patches
 
 ## Phase 2C: Patch and Review Surface
 
 ### Goal
 
-Shift from direct mutation to reviewable structured updates.
-The product should feel closer to reviewing a pull request than blindly rewriting knowledge.
+Shift from silent mutation to reviewable structured updates.
+The experience should feel closer to reviewing a pull request than mutating a database row.
 
-### Schema additions
+### Status
 
-- `PatchProposal`
-- `PatchOperation`
-- `PatchReview`
-- optional provenance links back to sessions, evidence, and imported materials
+First implementation complete.
 
-### Patch scope
+### Delivered capabilities
 
-Patch proposals must be able to operate on:
+- `PatchProposal` and `PatchOperation`
+- proposal list and detail endpoints
+- apply and reject endpoints
+- direct review mode for live drafts
+- queued proposal review mode for manual or collaborative use
+- human-readable impact summary and location-aware operation cards
+- before and after previews plus raw JSON fallback
 
-- nodes
-- blocks
-- graph edges
-- evidence records
-- node-evidence links
+### Remaining follow-on work
 
-### Backend surfaces
+- partial apply
+- editable queued proposals
+- stronger diff rendering for blocks, graph changes, and evidence changes
+- graph-aligned visual review overlays for affected nodes, edges, and proposed virtual objects
+- richer provenance links back to sessions and imported materials
 
-- create patch proposal from selected materials
-- fetch proposed operations and affected objects
-- apply full patch
-- reject patch
-- partially apply patch
-- persist human edits to the proposed patch before apply
-
-### UI changes
-
-- patch review panel
-- diff-like operation list
-- object-level inspection for affected nodes, blocks, edges, and evidence
-- accept, reject, and partial apply actions
-
-### Done when
-
-- a user or external agent can ask the model to update the tree from new material
-- the system produces a structured patch instead of mutating the project directly
-- a human can review and modify the proposal before apply
-- accepted changes are traceable to their session or evidence source
-
-## Phase 3: Node-Attached Tool-Using Chat
+## Phase 2D: History and Savepoint Foundation
 
 ### Goal
 
-Rebuild the chat layer on top of the stable retrieval and patch surfaces so that chat becomes a real ThinkTree operator instead of a static prompt wrapper.
+Make ThinkTree auditable before it becomes more autonomous.
+This phase is the bridge from reviewable patches to true restore, snapshots, and later branches.
 
-### Notes on current state
+### Status
 
-The repository already contains an early node-attached chat scaffold.
-That scaffold is useful for interaction experiments, but it should not define the long-term architecture.
-The long-term chat system should sit on top of the retrieval and patch layers from Phase 2A through 2C.
+Foundational implementation in progress.
+
+### Delivered capabilities
+
+- `ChangeLogEntry`
+- project changelog endpoint
+- structured logging for key manual edits and patch decisions
+- first workspace History tab wired to the changelog endpoint
+
+### Remaining deliverables
+
+- `ProjectSnapshot`
+- snapshot create and restore endpoints
+- automatic pre-apply savepoints for patch application
+- grouped history timeline that combines logs and, later, snapshots in one place
+
+## Phase 3: Snapshots, Restore, and Branch-Ready Versioning
+
+### Goal
+
+Add reliable rollback and savepoint semantics before full branch workflows or deeper agent autonomy.
 
 ### Required capabilities
 
-- editor/chat toggle in the right-side working surface
-- visible node anchor for the active chat
-- provider abstraction
-- inspectable retrieval provenance
-- tool-calling or retrieval-loop behavior over ThinkTree APIs
+- named savepoints
+- restore from snapshot
+- diff against snapshot
+- branch-ready data model or branch heads that reference snapshot history
+
+### Done when
+
+- a user can safely revert a project after a bad patch or manual edit
+- major project states can be named and revisited
+- the storage model is ready for later branch workflows without rewriting the whole app
+
+## Phase 4: Node-Attached Tool-Using Chat and Codex Integration
+
+### Goal
+
+Rebuild chat and external agent workflows on top of retrieval, logging, and patch surfaces so assistants become real ThinkTree operators.
+
+### Required capabilities
+
+- editor/chat toggle that reuses the same retrieval contract
+- node-anchored sessions with inspectable retrieval provenance
+- Codex or external agents reading ThinkTree through documented tools
+- agents proposing patch proposals instead of mutating structure directly
 - `SessionArtifact` creation from selected response spans
 - artifact promotion into evidence, nodes, or patch inputs
 
 ### Done when
 
-- a user can start a multi-turn chat from a node
-- the assistant can retrieve more ThinkTree context through explicit tool surfaces
-- the conversation can produce artifacts and patch proposals, not just freeform text
-- provider choice becomes an adapter concern rather than the main product bottleneck
+- a user can ask an assistant to update the tree from new material
+- the assistant retrieves additional ThinkTree context through explicit tools
+- the assistant returns a patch proposal for human review
+- the same underlying workflow works in both the web app and external agent contexts
 
-## Phase 4: History and Export
-
-### Goal
-
-Make ThinkTree durable and portable through explicit change history, snapshots, revision browsing, and selective export.
-
-### Schema additions
-
-- `ChangeLogEntry`
-- `ProjectSnapshot`
-- `ExportProfile`
-- optional `ExportJob` if background packaging becomes necessary
-
-### Backend surfaces
-
-- create and browse snapshots
-- list change log entries
-- view project revision history
-- restore from snapshot
-- export selected subtree and evidence through an export profile
-- import exported packages into another workspace
-
-### UI changes
-
-- project history view
-- snapshot restore affordance
-- export configuration dialog
-- subtree and depth selectors
-- evidence inclusion selectors
-
-### Done when
-
-- a user can inspect how the knowledge base changed over time
-- snapshots and operation logs coexist cleanly
-- export can include only a selected subtree and chosen evidence
-- another ThinkTree instance can import the exported package
-
-## Phase 5: Desktop, IDE, and Knowledge-Graph Expansion
+## Phase 5: Portable Export, Desktop, and Knowledge-Graph Expansion
 
 ### Goal
 
-Prepare ThinkTree for deeper local workflows, richer relation semantics, and desktop packaging once the core maintenance loop is stable.
+Prepare ThinkTree for deeper local workflows, richer relation semantics, portable packaging, and desktop/IDE packaging once the core maintenance loop is stable.
 
 ### Major capabilities
 
+- portable package or zip export including managed evidence
 - desktop or IDE shell packaging
 - local workspace integration
 - richer tool APIs for external agents
 - expanded relation vocabulary and graph behaviors
-- better long-running indexing and background task support
-
-### Schema and interface additions
-
-- richer `GraphEdge.relationType` vocabulary
-- optional graph metadata for confidence, source, or inferred status
-- optional local index or background job model for desktop workloads
+- better indexing and background task support
 
 ### Done when
 
+- another ThinkTree instance can import a portable package cleanly
 - external agents can interact with ThinkTree through stable product-level tools
 - the product can support richer knowledge-graph relations without changing the core tree model
 - desktop packaging feels like an extension of the web workflow, not a separate rewrite
@@ -294,6 +242,7 @@ Prepare ThinkTree for deeper local workflows, richer relation semantics, and des
 - keep `parentId` as the canonical tree structure
 - keep `GraphEdge` separate from tree hierarchy
 - keep evidence project-scoped and linkable to many nodes
+- keep node purpose in a dedicated `summary` field, not buried in the first block
 - keep virtual chat-derived objects as `SessionArtifact`, not `Node`
 
 ### Product rules
@@ -301,7 +250,8 @@ Prepare ThinkTree for deeper local workflows, richer relation semantics, and des
 - chat should be anchored to project structure
 - model retrieval should stay inspectable
 - AI should propose changes before applying them whenever the change is material
-- provenance should be retained across sessions, evidence, and patches
+- provenance should be retained across sessions, evidence, patches, and change logs
+- rollback should be possible before high-autonomy workflows expand
 
 ### Tooling rules
 
@@ -311,13 +261,12 @@ Prepare ThinkTree for deeper local workflows, richer relation semantics, and des
 
 ## Immediate Next Build Target
 
-The next implementation target after the current repository state is Phase 2A.
-That work should be considered successful when ThinkTree can expose grounded project retrieval through evidence and tool-friendly context APIs.
+The next implementation target is snapshot and savepoint support on top of the changelog foundation and the new History tab.
 
 In practical terms, the next slice should deliver:
 
-- `Evidence` and `NodeEvidenceLink`
-- evidence list and search endpoints
-- tool-shaped project context retrieval
-- tool-shaped node search
-- a stable foundation for future skills and Codex-driven maintenance
+- `ProjectSnapshot`
+- snapshot create and restore routes
+- automatic pre-apply savepoints for patch application
+- build snapshots and savepoints into the existing History tab so logs and restore points live in one review surface
+- a versioning model that is branch-ready before full branch UX arrives

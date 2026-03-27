@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildNodePathLookup } from "@/lib/node-paths";
 import type { ToolNodeSearchResult } from "@/lib/types";
@@ -51,6 +51,7 @@ export async function GET(request: Request) {
         projectId,
         OR: [
           { title: { contains: query } },
+          { summary: { contains: query } },
           { blocks: { some: { content: { contains: query } } } }
         ]
       },
@@ -69,18 +70,23 @@ export async function GET(request: Request) {
 
   const results = matchingNodes.map((node) => {
     const titleMatch = node.title.toLowerCase().includes(loweredQuery);
+    const summaryMatch = (node.summary ?? "").toLowerCase().includes(loweredQuery);
     const matchingBlock = node.blocks.find((block) => block.content.toLowerCase().includes(loweredQuery));
-    const matchIn: ToolNodeSearchResult["matchIn"] = titleMatch && matchingBlock
-      ? "both"
+    const hitCount = Number(titleMatch) + Number(summaryMatch) + Number(Boolean(matchingBlock));
+    const matchIn: ToolNodeSearchResult["matchIn"] = hitCount > 1
+      ? "multiple"
       : titleMatch
         ? "title"
-        : "block";
+        : summaryMatch
+          ? "summary"
+          : "block";
 
     return {
       nodeId: node.id,
       title: node.title,
       path: pathLookup.get(node.id) ?? node.title,
-      excerpt: clipText(matchingBlock?.content ?? node.blocks.map((block) => block.content).join("\n\n")),
+      summary: node.summary,
+      excerpt: clipText(matchingBlock?.content ?? node.summary ?? node.blocks.map((block) => block.content).join("\n\n")),
       matchIn
     } satisfies ToolNodeSearchResult;
   });

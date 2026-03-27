@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import {
   useCallback,
@@ -14,6 +14,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Download,
+  FileText,
   FolderPlus,
   GitBranchPlus,
   Loader2,
@@ -28,9 +29,15 @@ import {
 } from "lucide-react";
 import { useThinkTreeStore } from "@/store/use-thinktree-store";
 import type {
+  ChangeLogEntryRecord,
   ChatProviderKey,
+  EvidenceKind,
+  EvidenceLinkRole,
+  EvidenceRecord,
   GraphNodeShape,
   MessageRecord,
+  PatchProposalDetail,
+  PatchProposalSummary,
   ProjectSummary,
   ProjectTreeResponse,
   SessionArtifactRecord,
@@ -40,8 +47,12 @@ import type {
 } from "@/lib/types";
 import { findNodeById } from "@/lib/utils";
 import { BlockEditorCard } from "./workspace/block-editor-card";
+import { NodeSummaryCard } from "./workspace/node-summary-card";
 import { ChatPanel } from "./workspace/chat-panel";
+import { EvidencePanel } from "./workspace/evidence-panel";
 import { GraphCanvas } from "./workspace/graph-canvas";
+import { HistoryPanel } from "./workspace/history-panel";
+import { PatchPanel } from "./workspace/patch-panel";
 import { OutlineTree } from "./workspace/outline-tree";
 import { ResizeHandle } from "./workspace/resize-handle";
 import {
@@ -59,7 +70,7 @@ import {
   type ProjectExport
 } from "./workspace/utils";
 
-type RightPanelMode = "editor" | "chat";
+type RightPanelMode = "editor" | "chat" | "evidence" | "patches" | "history";
 
 export function WorkspaceShell() {
   const {
@@ -97,6 +108,20 @@ export function WorkspaceShell() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [isChatBusy, setIsChatBusy] = useState(false);
   const [artifactBusyId, setArtifactBusyId] = useState<string | null>(null);
+  const [projectEvidence, setProjectEvidence] = useState<EvidenceRecord[]>([]);
+  const [linkedEvidence, setLinkedEvidence] = useState<EvidenceRecord[]>([]);
+  const [selectedEvidenceId, setSelectedEvidenceId] = useState<string | null>(null);
+  const [showEvidenceInGraph, setShowEvidenceInGraph] = useState(true);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [isEvidenceBusy, setIsEvidenceBusy] = useState(false);
+  const [patchProposals, setPatchProposals] = useState<PatchProposalSummary[]>([]);
+  const [activePatchProposalId, setActivePatchProposalId] = useState<string | null>(null);
+  const [activePatchProposal, setActivePatchProposal] = useState<PatchProposalDetail | null>(null);
+  const [patchError, setPatchError] = useState<string | null>(null);
+  const [isPatchBusy, setIsPatchBusy] = useState(false);
+  const [historyEntries, setHistoryEntries] = useState<ChangeLogEntryRecord[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [isHistoryBusy, setIsHistoryBusy] = useState(false);
 
   const graphContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -138,16 +163,33 @@ export function WorkspaceShell() {
     [activeNode, nodeWidthDraft, nodeHeightDraft, nodeShapeDraft]
   );
   const activeNodePath = activeNode ? outlineLookup.get(activeNode.id)?.path ?? null : null;
+  const selectedEvidence = useMemo(
+    () => projectEvidence.find((evidence) => evidence.id === selectedEvidenceId) ?? null,
+    [projectEvidence, selectedEvidenceId]
+  );
+  const graphEvidenceCount = useMemo(
+    () => projectEvidence.filter((evidence) => evidence.links.length > 0).length,
+    [projectEvidence]
+  );
 
   const handleSelectNode = useCallback(
     (nodeId: string | null) => {
       setActiveNodeId(nodeId);
+      setSelectedEvidenceId(null);
       if (nodeId) {
         setSelectedGraphEdgeId(null);
       }
     },
     [setActiveNodeId]
   );
+
+  const handleSelectEvidence = useCallback((evidenceId: string | null) => {
+    setSelectedEvidenceId(evidenceId);
+    if (evidenceId) {
+      setSelectedGraphEdgeId(null);
+      setRightPanelMode("evidence");
+    }
+  }, []);
 
   const beginHorizontalResize = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>, onMove: (clientX: number) => void) => {
@@ -324,6 +366,88 @@ export function WorkspaceShell() {
     setChatScopeDraft(detail.scopeMode);
     return detail;
   }, []);
+  const fetchNodeEvidence = useCallback(async () => {
+    if (!activeProjectId || !activeNodeId) {
+      return [] as EvidenceRecord[];
+    }
+
+    return parseJson<EvidenceRecord[]>(
+      await fetch(
+        `/api/evidence?projectId=${encodeURIComponent(activeProjectId)}&nodeId=${encodeURIComponent(activeNodeId)}`,
+        { cache: "no-store" }
+      )
+    );
+  }, [activeNodeId, activeProjectId]);
+
+  const fetchProjectEvidence = useCallback(async () => {
+    if (!activeProjectId) {
+      return [] as EvidenceRecord[];
+    }
+
+    return parseJson<EvidenceRecord[]>(
+      await fetch(`/api/evidence?projectId=${encodeURIComponent(activeProjectId)}&limit=500`, { cache: "no-store" })
+    );
+  }, [activeProjectId]);
+
+  const refreshEvidenceCollections = useCallback(async (preferredEvidenceId?: string | null) => {
+    const [projectList, linkedList] = await Promise.all([fetchProjectEvidence(), fetchNodeEvidence()]);
+    setProjectEvidence(projectList);
+    setLinkedEvidence(linkedList);
+    if (preferredEvidenceId !== undefined) {
+      setSelectedEvidenceId(preferredEvidenceId);
+    }
+    return { projectList, linkedList };
+  }, [fetchNodeEvidence, fetchProjectEvidence]);
+
+  const loadPatchProposals = useCallback(async (preferredProposalId?: string | null) => {
+    if (!activeProjectId) {
+      setPatchProposals([]);
+      setActivePatchProposalId(null);
+      setActivePatchProposal(null);
+      return null;
+    }
+
+    const proposals = await parseJson<PatchProposalSummary[]>(
+      await fetch(`/api/patch-proposals?projectId=${encodeURIComponent(activeProjectId)}`, { cache: "no-store" })
+    );
+
+    setPatchProposals(proposals);
+
+    const nextProposalId =
+      preferredProposalId && proposals.some((proposal) => proposal.id === preferredProposalId)
+        ? preferredProposalId
+        : activePatchProposalId && proposals.some((proposal) => proposal.id === activePatchProposalId)
+          ? activePatchProposalId
+          : proposals[0]?.id ?? null;
+
+    setActivePatchProposalId(nextProposalId);
+    if (!nextProposalId) {
+      setActivePatchProposal(null);
+    }
+
+    return nextProposalId;
+  }, [activePatchProposalId, activeProjectId]);
+
+  const loadPatchProposalDetail = useCallback(async (proposalId: string) => {
+    const detail = await parseJson<PatchProposalDetail>(
+      await fetch(`/api/patch-proposals/${proposalId}`, { cache: "no-store" })
+    );
+    setActivePatchProposal(detail);
+    return detail;
+  }, []);
+
+  const loadHistoryEntries = useCallback(async () => {
+    if (!activeProjectId) {
+      setHistoryEntries([]);
+      return [] as ChangeLogEntryRecord[];
+    }
+
+    const entries = await parseJson<ChangeLogEntryRecord[]>(
+      await fetch(`/api/projects/${activeProjectId}/changelog?limit=120`, { cache: "no-store" })
+    );
+    setHistoryEntries(entries);
+    return entries;
+  }, [activeProjectId]);
 
   useEffect(() => {
     void fetchProjects();
@@ -340,6 +464,14 @@ export function WorkspaceShell() {
     setPendingConnectionSourceId(null);
     setSelectedGraphEdgeId(null);
     setGraphMode("select");
+    setSelectedEvidenceId(null);
+    setProjectEvidence([]);
+    setPatchProposals([]);
+    setActivePatchProposalId(null);
+    setActivePatchProposal(null);
+    setPatchError(null);
+    setHistoryEntries([]);
+    setHistoryError(null);
   }, [activeProjectId]);
 
   useEffect(() => {
@@ -450,6 +582,170 @@ export function WorkspaceShell() {
       ignore = true;
     };
   }, [activeSessionId, loadSessionDetail]);
+
+  useEffect(() => {
+    if (!activeProjectId) {
+      setProjectEvidence([]);
+      setSelectedEvidenceId(null);
+      return;
+    }
+
+    let ignore = false;
+
+    void (async () => {
+      try {
+        const projectList = await fetchProjectEvidence();
+        if (!ignore) {
+          setProjectEvidence(projectList);
+          setSelectedEvidenceId((current) =>
+            current && projectList.some((evidence) => evidence.id === current) ? current : current && !projectList.some((evidence) => evidence.id === current) ? null : current
+          );
+        }
+      } catch (fetchError) {
+        if (!ignore) {
+          setEvidenceError(fetchError instanceof Error ? fetchError.message : "Failed to load project evidence");
+        }
+      }
+    })();
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeProjectId, fetchProjectEvidence]);
+
+  useEffect(() => {
+    if (!activeProjectId) {
+      setPatchProposals([]);
+      setActivePatchProposalId(null);
+      setActivePatchProposal(null);
+      setPatchError(null);
+      setIsPatchBusy(false);
+      return;
+    }
+
+    let ignore = false;
+    setIsPatchBusy(true);
+    setPatchError(null);
+
+    void (async () => {
+      try {
+        await loadPatchProposals();
+      } catch (fetchError) {
+        if (!ignore) {
+          setPatchError(fetchError instanceof Error ? fetchError.message : "Failed to load patch proposals");
+          setPatchProposals([]);
+          setActivePatchProposalId(null);
+          setActivePatchProposal(null);
+        }
+      } finally {
+        if (!ignore) {
+          setIsPatchBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeProjectId, loadPatchProposals]);
+  useEffect(() => {
+    if (!activeProjectId || rightPanelMode !== "history") {
+      if (!activeProjectId) {
+        setHistoryEntries([]);
+        setHistoryError(null);
+        setIsHistoryBusy(false);
+      }
+      return;
+    }
+
+    let ignore = false;
+    setIsHistoryBusy(true);
+    setHistoryError(null);
+
+    void (async () => {
+      try {
+        await loadHistoryEntries();
+      } catch (fetchError) {
+        if (!ignore) {
+          setHistoryError(fetchError instanceof Error ? fetchError.message : "Failed to load project history");
+          setHistoryEntries([]);
+        }
+      } finally {
+        if (!ignore) {
+          setIsHistoryBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeProjectId, loadHistoryEntries, rightPanelMode]);
+
+
+  useEffect(() => {
+    if (!activePatchProposalId) {
+      setActivePatchProposal(null);
+      return;
+    }
+
+    let ignore = false;
+    setIsPatchBusy(true);
+    setPatchError(null);
+
+    void (async () => {
+      try {
+        await loadPatchProposalDetail(activePatchProposalId);
+      } catch (fetchError) {
+        if (!ignore) {
+          setPatchError(fetchError instanceof Error ? fetchError.message : "Failed to load patch proposal");
+        }
+      } finally {
+        if (!ignore) {
+          setIsPatchBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      ignore = true;
+    };
+  }, [activePatchProposalId, loadPatchProposalDetail]);
+
+  useEffect(() => {
+    if (!activeProjectId || !activeNodeId) {
+      setLinkedEvidence([]);
+      setEvidenceError(null);
+      setIsEvidenceBusy(false);
+      return;
+    }
+
+    let ignore = false;
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    void (async () => {
+      try {
+        const evidence = await fetchNodeEvidence();
+        if (!ignore) {
+          setLinkedEvidence(evidence);
+        }
+      } catch (fetchError) {
+        if (!ignore) {
+          setEvidenceError(fetchError instanceof Error ? fetchError.message : "Failed to load node evidence");
+          setLinkedEvidence([]);
+        }
+      } finally {
+        if (!ignore) {
+          setIsEvidenceBusy(false);
+        }
+      }
+    })();
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeNodeId, activeProjectId, fetchNodeEvidence]);
 
   const createProject = async () => {
     const title = window.prompt("Project title", `Research Project ${projects.length + 1}`);
@@ -607,6 +903,32 @@ export function WorkspaceShell() {
     }
   };
 
+  const updateNodeSummary = async (summary: string) => {
+    if (!activeNode || !activeProjectId) {
+      return;
+    }
+
+    if ((activeNode.summary ?? "") === summary) {
+      return;
+    }
+
+    const result = await executeRequest(
+      async () =>
+        parseJson(
+          await fetch(`/api/nodes/${activeNode.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ summary })
+          })
+        ),
+      "Failed to update node purpose"
+    );
+
+    if (result) {
+      await fetchTree(activeProjectId, activeNode.id);
+    }
+  };
+
   const updateBlock = async (blockId: string, original: string, content: string) => {
     if (content === original || !activeProjectId) {
       return;
@@ -685,6 +1007,28 @@ export function WorkspaceShell() {
 
     if (result) {
       await fetchTree(activeProjectId, nodeId);
+    }
+  };
+
+  const persistEvidencePosition = async (evidenceId: string, position: GraphPoint) => {
+    if (!activeProjectId) {
+      return;
+    }
+
+    const result = await executeRequest(
+      async () =>
+        parseJson<EvidenceRecord>(
+          await fetch(`/api/evidence/${evidenceId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ x: position.x, y: position.y })
+          })
+        ),
+      "Failed to save evidence position"
+    );
+
+    if (result) {
+      await refreshEvidenceCollections(evidenceId);
     }
   };
 
@@ -806,7 +1150,7 @@ export function WorkspaceShell() {
     }
 
     const payload: ProjectExport = {
-      version: 3,
+      version: 4,
       title: activeTree.title,
       exportedAt: new Date().toISOString(),
       tree: serializeTree(activeTree.tree),
@@ -858,6 +1202,433 @@ export function WorkspaceShell() {
 
     if (importedProject) {
       await fetchProjects(importedProject.id);
+    }
+  };
+
+  const createEvidence = async (input: {
+    title: string;
+    kind: EvidenceKind;
+    content: string;
+    sourcePath: string;
+    sourceUrl: string;
+    role: EvidenceLinkRole;
+    note: string;
+  }) => {
+    if (!activeProjectId || !activeNodeId) {
+      return null;
+    }
+
+    setRightPanelMode("evidence");
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    try {
+      const created = await parseJson<EvidenceRecord>(
+        await fetch("/api/evidence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: activeProjectId,
+            title: input.title || "New Evidence",
+            kind: input.kind,
+            content: input.content,
+            sourcePath: input.sourcePath || null,
+            sourceUrl: input.sourceUrl || null,
+            nodeLinks: [
+              {
+                nodeId: activeNodeId,
+                role: input.role,
+                note: input.note || null
+              }
+            ]
+          })
+        })
+      );
+
+      await refreshEvidenceCollections(created.id);
+      return created;
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to create evidence");
+      return null;
+    } finally {
+      setIsEvidenceBusy(false);
+    }
+  };
+
+  const importManagedEvidenceFile = async (input: {
+    file: File;
+    title: string;
+    role: EvidenceLinkRole;
+    note: string;
+  }) => {
+    if (!activeProjectId || !activeNodeId) {
+      return null;
+    }
+
+    setRightPanelMode("evidence");
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    try {
+      const formData = new FormData();
+      formData.set("projectId", activeProjectId);
+      formData.set("nodeId", activeNodeId);
+      formData.set("file", input.file);
+      if (input.title.trim()) {
+        formData.set("title", input.title.trim());
+      }
+      formData.set("role", input.role);
+      if (input.note.trim()) {
+        formData.set("note", input.note.trim());
+      }
+
+      const created = await parseJson<EvidenceRecord>(
+        await fetch("/api/evidence/import-file", {
+          method: "POST",
+          body: formData
+        })
+      );
+
+      await refreshEvidenceCollections(created.id);
+      return created;
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to import managed evidence file");
+      return null;
+    } finally {
+      setIsEvidenceBusy(false);
+    }
+  };
+
+  const searchEvidence = async (query: string) => {
+    if (!activeProjectId || !query.trim()) {
+      return [] as EvidenceRecord[];
+    }
+
+    setEvidenceError(null);
+
+    try {
+      return await parseJson<EvidenceRecord[]>(
+        await fetch(
+          `/api/evidence/search?projectId=${encodeURIComponent(activeProjectId)}&query=${encodeURIComponent(query.trim())}`,
+          { cache: "no-store" }
+        )
+      );
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to search project evidence");
+      return [] as EvidenceRecord[];
+    }
+  };
+
+  const attachEvidenceToNode = async (evidenceId: string, role: EvidenceLinkRole, note: string) => {
+    if (!activeNodeId) {
+      return null;
+    }
+
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    try {
+      const updated = await parseJson<EvidenceRecord>(
+        await fetch(`/api/evidence/${evidenceId}/links`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nodeId: activeNodeId,
+            role,
+            note: note || null
+          })
+        })
+      );
+
+      await refreshEvidenceCollections(updated.id);
+      return updated;
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to attach evidence to node");
+      return null;
+    } finally {
+      setIsEvidenceBusy(false);
+    }
+  };
+
+  const detachEvidenceFromNode = async (evidenceId: string) => {
+    if (!activeNodeId) {
+      return null;
+    }
+
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    try {
+      const updated = await parseJson<EvidenceRecord>(
+        await fetch(`/api/evidence/${evidenceId}/links`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nodeId: activeNodeId })
+        })
+      );
+
+      await refreshEvidenceCollections(updated.id);
+      return updated;
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to detach evidence from node");
+      return null;
+    } finally {
+      setIsEvidenceBusy(false);
+    }
+  };
+
+  const saveEvidence = async (evidenceId: string, input: {
+    title: string;
+    kind: EvidenceKind;
+    content: string;
+    sourcePath: string;
+    sourceUrl: string;
+  }) => {
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    try {
+      const updated = await parseJson<EvidenceRecord>(
+        await fetch(`/api/evidence/${evidenceId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: input.title,
+            kind: input.kind,
+            content: input.content,
+            sourcePath: input.sourcePath || null,
+            sourceUrl: input.sourceUrl || null
+          })
+        })
+      );
+
+      await refreshEvidenceCollections(updated.id);
+      return updated;
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to save evidence");
+      return null;
+    } finally {
+      setIsEvidenceBusy(false);
+    }
+  };
+
+  const deleteEvidence = async (evidenceId: string) => {
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    try {
+      await parseJson(await fetch(`/api/evidence/${evidenceId}`, { method: "DELETE" }));
+      await refreshEvidenceCollections(selectedEvidenceId === evidenceId ? null : selectedEvidenceId);
+      return true;
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to delete evidence");
+      return false;
+    } finally {
+      setIsEvidenceBusy(false);
+    }
+  };
+
+  const promoteEvidenceToNode = async (evidenceId: string) => {
+    if (!activeProjectId) {
+      return false;
+    }
+
+    setIsEvidenceBusy(true);
+    setEvidenceError(null);
+
+    try {
+      const result = await parseJson<{
+        node: {
+          id: string;
+          title: string;
+          parentId: string | null;
+          x: number | null;
+          y: number | null;
+        };
+        evidenceId: string;
+      }>(
+        await fetch(`/api/evidence/${evidenceId}/promote`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ parentId: activeNodeId ?? null })
+        })
+      );
+
+      await fetchTree(activeProjectId, result.node.id);
+      await refreshEvidenceCollections(result.evidenceId);
+      setRightPanelMode("editor");
+      return true;
+    } catch (requestError) {
+      setEvidenceError(requestError instanceof Error ? requestError.message : "Failed to promote evidence to node");
+      return false;
+    } finally {
+      setIsEvidenceBusy(false);
+    }
+  };
+
+  const createPatchProposal = async (input: {
+    title: string;
+    summary: string;
+    operations: Array<{
+      entityType: string;
+      actionType: string;
+      targetId?: string | null;
+      payload?: unknown;
+    }>;
+  }) => {
+    if (!activeProjectId) {
+      return null;
+    }
+
+    setRightPanelMode("patches");
+    setIsPatchBusy(true);
+    setPatchError(null);
+
+    try {
+      const proposal = await parseJson<PatchProposalDetail>(
+        await fetch("/api/patch-proposals", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: activeProjectId,
+            title: input.title,
+            summary: input.summary,
+            sourceType: "manual",
+            operations: input.operations
+          })
+        })
+      );
+
+      await loadPatchProposals(proposal.id);
+      await loadPatchProposalDetail(proposal.id);
+      return proposal.id;
+    } catch (requestError) {
+      setPatchError(requestError instanceof Error ? requestError.message : "Failed to create patch proposal");
+      return null;
+    } finally {
+      setIsPatchBusy(false);
+    }
+  };
+
+  const createAndApplyPatchProposal = async (input: {
+    title: string;
+    summary: string;
+    operations: Array<{
+      entityType: string;
+      actionType: string;
+      targetId?: string | null;
+      payload?: unknown;
+    }>;
+  }) => {
+    if (!activeProjectId) {
+      return false;
+    }
+
+    setRightPanelMode("patches");
+    setIsPatchBusy(true);
+    setPatchError(null);
+
+    try {
+      const proposal = await parseJson<PatchProposalDetail>(
+        await fetch("/api/patch-proposals", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: activeProjectId,
+            title: input.title,
+            summary: input.summary,
+            sourceType: "manual",
+            operations: input.operations
+          })
+        })
+      );
+
+      const appliedProposal = await parseJson<PatchProposalDetail>(
+        await fetch(`/api/patch-proposals/${proposal.id}/apply`, { method: "POST" })
+      );
+
+      await fetchTree(activeProjectId, activeNodeId);
+      await refreshEvidenceCollections(selectedEvidenceId);
+      await loadPatchProposals(appliedProposal.id);
+      await loadPatchProposalDetail(appliedProposal.id);
+      return true;
+    } catch (requestError) {
+      setPatchError(requestError instanceof Error ? requestError.message : "Failed to apply patch draft");
+      return false;
+    } finally {
+      setIsPatchBusy(false);
+    }
+  };
+
+  const applyPatchProposal = async (proposalId: string) => {
+    if (!activeProjectId) {
+      return false;
+    }
+
+    setRightPanelMode("patches");
+    setIsPatchBusy(true);
+    setPatchError(null);
+
+    try {
+      const proposal = await parseJson<PatchProposalDetail>(
+        await fetch(`/api/patch-proposals/${proposalId}/apply`, { method: "POST" })
+      );
+      await fetchTree(activeProjectId, activeNodeId);
+      await refreshEvidenceCollections(selectedEvidenceId);
+      await loadPatchProposals(proposal.id);
+      await loadPatchProposalDetail(proposal.id);
+      return true;
+    } catch (requestError) {
+      setPatchError(requestError instanceof Error ? requestError.message : "Failed to apply patch proposal");
+      return false;
+    } finally {
+      setIsPatchBusy(false);
+    }
+  };
+
+  const rejectPatchProposal = async (proposalId: string) => {
+    setRightPanelMode("patches");
+    setIsPatchBusy(true);
+    setPatchError(null);
+
+    try {
+      const proposal = await parseJson<PatchProposalDetail>(
+        await fetch(`/api/patch-proposals/${proposalId}/reject`, { method: "POST" })
+      );
+      await loadPatchProposals(proposal.id);
+      await loadPatchProposalDetail(proposal.id);
+      return true;
+    } catch (requestError) {
+      setPatchError(requestError instanceof Error ? requestError.message : "Failed to reject patch proposal");
+      return false;
+    } finally {
+      setIsPatchBusy(false);
+    }
+  };
+
+  const deletePatchProposal = async (proposalId: string) => {
+    setRightPanelMode("patches");
+    setIsPatchBusy(true);
+    setPatchError(null);
+
+    try {
+      await parseJson<{ ok: boolean }>(
+        await fetch(`/api/patch-proposals/${proposalId}`, { method: "DELETE" })
+      );
+
+      const nextSelectedProposalId = activePatchProposalId === proposalId ? null : activePatchProposalId;
+      await loadPatchProposals(nextSelectedProposalId);
+      if (nextSelectedProposalId) {
+        await loadPatchProposalDetail(nextSelectedProposalId);
+      } else {
+        setActivePatchProposal(null);
+      }
+      return true;
+    } catch (requestError) {
+      setPatchError(requestError instanceof Error ? requestError.message : "Failed to delete patch proposal");
+      return false;
+    } finally {
+      setIsPatchBusy(false);
     }
   };
 
@@ -1241,7 +2012,9 @@ export function WorkspaceShell() {
                     ? `Connecting from ${outlineLookup.get(pendingConnectionSourceId)?.path ?? pendingConnectionSourceId}. Click a target node to finish.`
                     : selectedGraphEdge
                       ? `Selected relation: ${selectedGraphEdge.relationType}`
-                      : `${activeTree?.graphEdges.length ?? 0} semantic relation(s) stored separately from the tree.`}
+                      : showEvidenceInGraph
+                        ? `${activeTree?.graphEdges.length ?? 0} semantic relation(s) and ${graphEvidenceCount} evidence node(s) are visible in the mixed graph.`
+                        : `${activeTree?.graphEdges.length ?? 0} semantic relation(s) stored separately from the tree.`}
                 </p>
               </div>
 
@@ -1284,6 +2057,19 @@ export function WorkspaceShell() {
                 >
                   <ArrowLeftRight size={15} />
                   Related &lt;-&gt;
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowEvidenceInGraph((current) => !current)}
+                  className={clsx(
+                    "inline-flex items-center gap-2 rounded-full border px-3 py-2 text-sm transition",
+                    showEvidenceInGraph
+                      ? "border-[#8c6744] bg-[#fff4e6] text-[#8c6744]"
+                      : "border-moss/25 bg-white text-pine hover:border-pine"
+                  )}
+                >
+                  <FileText size={15} />
+                  {showEvidenceInGraph ? "Hide Evidence" : "Show Evidence"}
                 </button>
                 {selectedGraphEdge ? (
                   <button
@@ -1418,18 +2204,23 @@ export function WorkspaceShell() {
               <GraphCanvas
                 tree={activeTree?.tree ?? []}
                 graphEdges={activeTree?.graphEdges ?? []}
+                evidences={projectEvidence}
                 activeNodeId={activeNodeId}
                 selectedEdgeId={selectedGraphEdgeId}
+                selectedEvidenceId={selectedEvidenceId}
                 pendingConnectionSourceId={pendingConnectionSourceId}
                 interactionMode={graphMode}
                 outlineLookup={outlineLookup}
                 onSelectNode={handleSelectNode}
+                onSelectEvidence={handleSelectEvidence}
                 onSelectEdge={setSelectedGraphEdgeId}
                 onSetPendingConnectionSource={setPendingConnectionSourceId}
                 onCreateConnection={createConnection}
                 onPersistNodePosition={persistNodePosition}
+                onPersistEvidencePosition={persistEvidencePosition}
                 nodeDisplayOverrides={liveNodeDisplayOverrides}
                 containerRef={graphContainerRef}
+                showEvidence={showEvidenceInGraph}
               />
             </div>
           </section>
@@ -1439,12 +2230,22 @@ export function WorkspaceShell() {
           <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-paper/94">
             <div className="flex items-start justify-between gap-4 border-b border-moss/10 px-4 py-4">
               <div>
-                <p className="text-xs uppercase tracking-[0.25em] text-ink/45">{rightPanelMode === "chat" ? "Chat" : "Editor"}</p>
-                <h2 className="text-lg font-semibold text-ink">{activeNode?.title ?? "Select a node"}</h2>
+                <p className="text-xs uppercase tracking-[0.25em] text-ink/45">
+                  {rightPanelMode === "chat" ? "Chat" : rightPanelMode === "evidence" ? "Evidence" : rightPanelMode === "patches" ? "Patches" : rightPanelMode === "history" ? "History" : "Editor"}
+                </p>
+                <h2 className="text-lg font-semibold text-ink">{rightPanelMode === "evidence" ? selectedEvidence?.title ?? activeNode?.title ?? "Evidence" : rightPanelMode === "patches" ? activePatchProposal?.title ?? "Patch Review" : rightPanelMode === "history" ? `${currentProject?.title ?? "Project"} History` : activeNode?.title ?? "Select a node"}</h2>
                 <p className="mt-1 text-sm text-ink/55">
                   {rightPanelMode === "chat"
                     ? "Node-attached sessions live here so you can converse, extract artifacts, and later route them into evidence or patch review."
-                    : "The left-side index is now the canonical navigation surface, so this panel can focus on source and preview without losing tree context."}
+                    : rightPanelMode === "evidence"
+                      ? selectedEvidence
+                        ? `Evidence detail for ${selectedEvidence.linkedNodeCount} linked node(s). The graph projection uses a separate evidence icon and attachment edges so supporting material stays visible.`
+                        : "Evidence turns this node into a grounded knowledge object: files, paths, excerpts, and imported notes all become retrievable context here."
+                      : rightPanelMode === "patches"
+                        ? "Direct review is now the default: drafts become human-readable patch reviews immediately, while queued proposals stay available for collaboration and audit."
+                        : rightPanelMode === "history"
+                          ? "History records the structured audit trail: manual edits, evidence changes, and patch decisions. This is the bridge toward snapshots and later branch-style workflows."
+                          : "The left-side index is now the canonical navigation surface, so this panel can focus on source and preview without losing tree context."}
                 </p>
               </div>
 
@@ -1469,6 +2270,36 @@ export function WorkspaceShell() {
                     )}
                   >
                     Chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("evidence")}
+                    className={clsx(
+                      "rounded-full px-3 py-1.5 text-sm transition",
+                      rightPanelMode === "evidence" ? "bg-ink text-white" : "text-ink/60 hover:text-ink"
+                    )}
+                  >
+                    Evidence
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("patches")}
+                    className={clsx(
+                      "rounded-full px-3 py-1.5 text-sm transition",
+                      rightPanelMode === "patches" ? "bg-ink text-white" : "text-ink/60 hover:text-ink"
+                    )}
+                  >
+                    Patches
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelMode("history")}
+                    className={clsx(
+                      "rounded-full px-3 py-1.5 text-sm transition",
+                      rightPanelMode === "history" ? "bg-ink text-white" : "text-ink/60 hover:text-ink"
+                    )}
+                  >
+                    History
                   </button>
                 </div>
 
@@ -1543,6 +2374,75 @@ export function WorkspaceShell() {
                     void promoteArtifactToChildNode(artifact);
                   }}
                 />
+              ) : rightPanelMode === "evidence" ? (
+                <EvidencePanel
+                  key={`${activeProjectId ?? "no-project"}:${activeNodeId ?? "no-node"}`}
+                  activeNodeTitle={activeNode?.title ?? null}
+                  activeNodePath={activeNodePath}
+                  projectTitle={currentProject?.title ?? null}
+                  projectEvidence={projectEvidence}
+                  linkedEvidence={linkedEvidence}
+                  busy={isEvidenceBusy}
+                  error={evidenceError}
+                  onCreateEvidence={createEvidence}
+                  onImportManagedFile={importManagedEvidenceFile}
+                  onSearchEvidence={searchEvidence}
+                  onAttachEvidence={attachEvidenceToNode}
+                  onDetachEvidence={detachEvidenceFromNode}
+                  onSaveEvidence={saveEvidence}
+                  onDeleteEvidence={deleteEvidence}
+                  onPromoteEvidenceToNode={promoteEvidenceToNode}
+                  selectedEvidenceId={selectedEvidenceId}
+                  onSelectEvidence={handleSelectEvidence}
+                />
+              ) : rightPanelMode === "patches" ? (
+                <PatchPanel
+                  projectId={activeProjectId}
+                  activeNodeId={activeNodeId}
+                  activeNodePath={activeNodePath}
+                  tree={activeTree?.tree ?? []}
+                  graphEdges={activeTree?.graphEdges ?? []}
+                  projectEvidence={projectEvidence}
+                  proposals={patchProposals}
+                  activeProposal={activePatchProposal}
+                  busy={isPatchBusy}
+                  error={patchError}
+                  onRefresh={() => {
+                    void loadPatchProposals(activePatchProposalId);
+                  }}
+                  onSelectProposal={(proposalId) => {
+                    setRightPanelMode("patches");
+                    setActivePatchProposalId(proposalId);
+                    if (!proposalId) {
+                      setActivePatchProposal(null);
+                    }
+                  }}
+                  onCreateProposal={createPatchProposal}
+                  onCreateAndApplyProposal={createAndApplyPatchProposal}
+                  onApplyProposal={applyPatchProposal}
+                  onRejectProposal={rejectPatchProposal}
+                  onDeleteProposal={deletePatchProposal}
+                />
+              ) : rightPanelMode === "history" ? (
+                <HistoryPanel
+                  projectTitle={currentProject?.title ?? null}
+                  entries={historyEntries}
+                  busy={isHistoryBusy}
+                  error={historyError}
+                  onRefresh={() => {
+                    setRightPanelMode("history");
+                    setIsHistoryBusy(true);
+                    setHistoryError(null);
+                    void loadHistoryEntries()
+                      .catch((fetchError) => {
+                        setHistoryError(fetchError instanceof Error ? fetchError.message : "Failed to load project history");
+                        setHistoryEntries([]);
+                      })
+                      .finally(() => {
+                        setIsHistoryBusy(false);
+                      });
+                  }}
+                />
               ) : (
                 <div className="scrollbar-thin min-w-0 flex-1 overflow-auto p-4">
                   {activeNode ? (
@@ -1555,9 +2455,12 @@ export function WorkspaceShell() {
                           <span>{activeNode.children.length} children</span>
                           <span>{activeNode.blocks.length} blocks</span>
                           <span>{activeTree?.graphEdges.length ?? 0} semantic edges</span>
+                          <span>{activeNode.summary ? "Purpose defined" : "Purpose not defined yet"}</span>
                           <span>Use the left index for structure, and keep this area for content-heavy editing.</span>
                         </div>
                       </div>
+
+                      <NodeSummaryCard summary={activeNode.summary} onSave={updateNodeSummary} />
 
                       {activeNode.blocks.map((block) => (
                         <BlockEditorCard
@@ -1599,3 +2502,27 @@ export function WorkspaceShell() {
     </main>
   );
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

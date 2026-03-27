@@ -8,38 +8,41 @@ datasource db {
 }
 
 model Project {
-  id         String      @id @default(cuid())
-  title      String
-  createdAt  DateTime    @default(now())
-  updatedAt  DateTime    @updatedAt
-  nodes      Node[]
-  graphEdges GraphEdge[]
-  sessions   Session[]
-  evidences  Evidence[]
+  id             String           @id @default(cuid())
+  title          String
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  nodes          Node[]
+  graphEdges     GraphEdge[]
+  sessions       Session[]
+  evidences      Evidence[]
+  patchProposals PatchProposal[]
+  changeLogEntries ChangeLogEntry[]
 }
 
 model Node {
-  id                String             @id @default(cuid())
+  id                String            @id @default(cuid())
   projectId         String
-  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project           Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
   parentId          String?
-  parent            Node?              @relation("NodeTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children          Node[]             @relation("NodeTree")
+  parent            Node?             @relation("NodeTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children          Node[]            @relation("NodeTree")
   title             String
-  order             Int                @default(0)
+  summary           String?
+  order             Int               @default(0)
   x                 Float?
   y                 Float?
   graphWidth        Float?
   graphHeight       Float?
-  graphShape        String             @default("rounded")
+  graphShape        String            @default("rounded")
   manualEditedAt    DateTime?
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
   blocks            Block[]
-  outgoingEdges     GraphEdge[]        @relation("GraphEdgeSource")
-  incomingEdges     GraphEdge[]        @relation("GraphEdgeTarget")
-  sessions          Session[]          @relation("SessionPrimaryNode")
-  attachedArtifacts SessionArtifact[]  @relation("SessionArtifactNode")
+  outgoingEdges     GraphEdge[]       @relation("GraphEdgeSource")
+  incomingEdges     GraphEdge[]       @relation("GraphEdgeTarget")
+  sessions          Session[]         @relation("SessionPrimaryNode")
+  attachedArtifacts SessionArtifact[] @relation("SessionArtifactNode")
   evidenceLinks     NodeEvidenceLink[]
 
   @@index([projectId, parentId, order])
@@ -77,21 +80,29 @@ model GraphEdge {
 }
 
 model Evidence {
-  id         String             @id @default(cuid())
-  projectId  String
-  project    Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title      String
-  kind       String             @default("imported_material")
-  content    String
-  sourcePath String?
-  sourceUrl  String?
-  mimeType   String?
-  metadata   String?
-  createdAt  DateTime           @default(now())
-  updatedAt  DateTime           @updatedAt
-  links      NodeEvidenceLink[]
+  id                  String           @id @default(cuid())
+  projectId           String
+  project             Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title               String
+  kind                String           @default("imported_material")
+  storageMode         String           @default("inline")
+  content             String
+  sourcePath          String?
+  sourceUrl           String?
+  mimeType            String?
+  metadata            String?
+  x                   Float?
+  y                   Float?
+  managedPath         String?
+  originalFilename    String?
+  fileSizeBytes       Int?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  links               NodeEvidenceLink[]
+  sourcedPatchProposals PatchProposal[] @relation("PatchProposalSourceEvidence")
 
   @@index([projectId, kind, updatedAt])
+  @@index([projectId, storageMode, updatedAt])
 }
 
 model NodeEvidenceLink {
@@ -110,37 +121,97 @@ model NodeEvidenceLink {
   @@unique([nodeId, evidenceId, role])
 }
 
+model PatchProposal {
+  id                String           @id @default(cuid())
+  projectId         String
+  project           Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title             String
+  summary           String?
+  status            String           @default("pending_review")
+  sourceType        String           @default("manual")
+  sourceSessionId   String?
+  sourceSession     Session?         @relation("PatchProposalSourceSession", fields: [sourceSessionId], references: [id], onDelete: SetNull)
+  sourceEvidenceId  String?
+  sourceEvidence    Evidence?        @relation("PatchProposalSourceEvidence", fields: [sourceEvidenceId], references: [id], onDelete: SetNull)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  operations        PatchOperation[]
+  changeLogEntries  ChangeLogEntry[]
+
+  @@index([projectId, status, updatedAt])
+  @@index([sourceSessionId, updatedAt])
+  @@index([sourceEvidenceId, updatedAt])
+}
+
+model PatchOperation {
+  id         String        @id @default(cuid())
+  proposalId String
+  proposal   PatchProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  order      Int           @default(0)
+  entityType String
+  actionType String
+  targetId   String?
+  payload    String
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@index([proposalId, order])
+}
+
+model ChangeLogEntry {
+  id             String         @id @default(cuid())
+  projectId      String
+  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  patchProposalId String?
+  patchProposal  PatchProposal? @relation(fields: [patchProposalId], references: [id], onDelete: SetNull)
+  actorType      String         @default("user")
+  actionType     String
+  entityType     String
+  targetId       String?
+  targetLabel    String?
+  summary        String
+  beforeState    String?
+  afterState     String?
+  metadata       String?
+  createdAt      DateTime       @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([patchProposalId, createdAt])
+  @@index([projectId, entityType, createdAt])
+}
+
 model Session {
-  id               String            @id @default(cuid())
-  projectId        String
-  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  primaryNodeId    String?
-  primaryNode      Node?             @relation("SessionPrimaryNode", fields: [primaryNodeId], references: [id], onDelete: SetNull)
-  title            String
-  providerKey      String            @default("mock")
-  scopeMode        String            @default("node+graph")
-  status           String            @default("active")
-  retrievedContext String?
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  messages         Message[]
-  artifacts        SessionArtifact[]
+  id                    String          @id @default(cuid())
+  projectId             String
+  project               Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  primaryNodeId         String?
+  primaryNode           Node?           @relation("SessionPrimaryNode", fields: [primaryNodeId], references: [id], onDelete: SetNull)
+  title                 String
+  providerKey           String          @default("mock")
+  scopeMode             String          @default("node+graph")
+  status                String          @default("active")
+  retrievedContext      String?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+  messages              Message[]
+  artifacts             SessionArtifact[]
+  sourcedPatchProposals PatchProposal[] @relation("PatchProposalSourceSession")
 
   @@index([projectId, primaryNodeId, updatedAt])
 }
 
 model Message {
-  id              String             @id @default(cuid())
+  id              String            @id @default(cuid())
   sessionId       String
-  session         Session            @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session         Session           @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   role            String
   content         String
   providerKey     String?
   providerName    String?
   metadata        String?
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
-  sourceArtifacts SessionArtifact[]  @relation("ArtifactSourceMessage")
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  sourceArtifacts SessionArtifact[] @relation("ArtifactSourceMessage")
 
   @@index([sessionId, createdAt])
 }

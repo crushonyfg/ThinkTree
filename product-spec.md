@@ -3,7 +3,7 @@
 ## Overview
 
 ThinkTree is a structured knowledge workspace for projects that are too large, too iterative, or too collaborative to live in flat notes alone.
-It combines a readable tree, a semantic graph, grounded evidence, node-attached chat, and human-reviewed AI patching into one system.
+It combines a readable tree, node-purpose summaries, a semantic graph, grounded evidence, node-attached chat, a visible history surface, and human-reviewed AI patching into one system.
 
 The product goal is not only to store knowledge, but to help humans and LLMs maintain it together over time.
 
@@ -188,6 +188,7 @@ ThinkTree needs both operation history and recoverable state.
 The preferred history model is:
 
 - append-only change log for meaningful actions
+- a visible workspace history surface for browsing those actions
 - snapshots for stable restore points and patch validation
 
 Snapshots alone are not enough for auditability.
@@ -233,7 +234,7 @@ A session may begin with node-local context, but the model should be able to ret
 - linked evidence
 - selected project-wide context
 
-This retrieval should be scoped and inspectable, not invisible magic.
+This retrieval should be scoped and inspectable, not invisible magic. The same inspectability principle should carry into history, so users can see what changed and why.
 
 ### 5. Create a session artifact from selected output
 
@@ -388,3 +389,4 @@ The current implementation already provides the initial foundation:
 - local project save and load
 
 The full evidence, session, patch, history, and tooling systems described here are the next layers on top of that foundation.
+

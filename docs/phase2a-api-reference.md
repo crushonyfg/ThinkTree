@@ -17,10 +17,11 @@ Phase 2A currently covers:
 - `NodeEvidenceLink` records that attach evidence to nodes
 - tool-shaped retrieval endpoints for project context, tree/graph structure, and node search
 - evidence-aware context assembly reused by the existing chat scaffold
+- project-managed evidence file storage plus preview and download routes
+- draggable evidence graph projection and evidence-to-node promotion
 
 Phase 2A does not yet cover:
 
-- Evidence UI in the web app
 - patch proposal generation and review
 - tool-calling chat loops
 - export/import for evidence, sessions, or artifacts
@@ -44,6 +45,12 @@ Fields:
 - `sourceUrl`
 - `mimeType`
 - `metadata`
+- `x`
+- `y`
+- `storageMode`
+- `managedPath`
+- `originalFilename`
+- `fileSizeBytes`
 - `createdAt`
 - `updatedAt`
 
@@ -54,6 +61,13 @@ Current supported `kind` values:
 - `imported_material`
 - `chat_excerpt`
 - `external_link`
+
+Current supported `storageMode` values:
+
+- `inline`
+- `linked_file`
+- `external_link`
+- `managed_file`
 
 ### `NodeEvidenceLink`
 
@@ -82,7 +96,7 @@ Shared API-facing types live in [`lib/types.ts`](/D:/new_windows/PhD/winter2026/
 
 The main Phase 2A response types are:
 
-- `EvidenceRecord`
+- `EvidenceRecord` now also carries `x`, `y`, `storageMode`, `managedPath`, `originalFilename`, `fileSizeBytes`, `fileExists`, `downloadUrl`, and `contentUrl`
 - `EvidenceLinkRecord`
 - `ToolProjectContextResponse`
 - `ToolTreeNodeRecord`
@@ -146,15 +160,76 @@ Behavior:
 
 - validates that all linked nodes belong to the same project
 - creates the evidence record
+- accepts optional `x` and `y` coordinates for graph placement
 - creates initial `NodeEvidenceLink` rows when provided
 
 ### `GET /api/evidence/:id`
 
 Load one evidence record with its attached node links.
 
+### `POST /api/evidence/import-file`
+
+Import a real file into the project-managed evidence directory and attach it to a node immediately.
+
+Request body: multipart form data
+
+- `projectId` required
+- `nodeId` required
+- `file` required
+- `title` optional
+- `role` optional
+- `note` optional
+
+Behavior:
+
+- creates an `Evidence` row with `storageMode = managed_file`
+- copies the file into `.thinktree-data/projects/<projectId>/evidence/<evidenceId>/...`
+- stores filename, managed path, mime type, and size metadata
+- extracts a text snapshot when the imported file is text-readable
+- creates the initial `NodeEvidenceLink` to the selected node
+
+### `GET /api/evidence/:id/file`
+
+Return the current managed file bytes for a managed evidence record.
+
+Query params:
+
+- `download=1` optional to force attachment download
+
+### `GET /api/evidence/:id/content`
+
+Return text content for preview or retrieval.
+
+Behavior:
+
+- for inline/linked/url evidence, returns stored `content`
+- for managed text files, reads the current file from project storage
+- returns `404` when the managed file is missing
+- returns `415` when the managed file is not text-readable in the preview surface
+
 ### `PATCH /api/evidence/:id`
 
-Update title, kind, content, source fields, mime type, or metadata.
+Update title, kind, content, source fields, mime type, metadata, or graph coordinates (`x` / `y`).
+
+### `POST /api/evidence/:id/promote`
+
+Promote an evidence record into a real node.
+
+Request body:
+
+```json
+{
+  "parentId": "optional_parent_node_id"
+}
+```
+
+Behavior:
+
+- creates a new node in the same project
+- defaults the node title from the evidence title
+- seeds the new node block from the evidence content
+- reuses the evidence graph position for the new node when available
+- creates a `NodeEvidenceLink` with role `derived` back to the source evidence
 
 ### `DELETE /api/evidence/:id`
 
@@ -312,12 +387,14 @@ Expected confirmation points:
 - evidence search returns the new record
 - tooling context includes the evidence in its `evidence` section
 - `promptContext` contains a `Relevant evidence:` block
+- managed evidence records report a stable `downloadUrl` and `contentUrl`
+- managed evidence reports `fileExists: true` after import
 
 ## Planned Next Consumers
 
 The next planned surfaces that should consume this API layer are:
 
-- an Evidence UI in the right-side workspace
+- the existing Evidence UI in the right-side workspace
 - future `PatchProposal` creation and review
 - Codex or skill-driven maintenance workflows
 - later tool-using node-attached chat

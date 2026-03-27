@@ -1,4 +1,4 @@
-﻿import type { GraphEdgeDirection, GraphEdgeRecord, GraphNodeShape, TreeNode } from "@/lib/types";
+﻿import type { EvidenceRecord, GraphEdgeDirection, GraphEdgeRecord, GraphNodeShape, TreeNode } from "@/lib/types";
 
 export type GraphInteractionMode = "select" | "connect-hierarchy" | "connect-related";
 
@@ -21,6 +21,7 @@ export type GraphNodeDisplay = {
 
 export type GraphCard = {
   id: string;
+  kind: "node" | "evidence";
   title: string;
   path: string;
   depth: number;
@@ -32,8 +33,13 @@ export type GraphCard = {
   parentId: string | null;
   blockCount: number;
   childrenCount: number;
+  linkedNodeCount: number;
+  evidenceKind: EvidenceRecord["kind"] | null;
+  storageMode: EvidenceRecord["storageMode"] | null;
+  fileExists: boolean | null;
   active: boolean;
   pending: boolean;
+  draggable: boolean;
 };
 
 export type GraphRenderableEdge = {
@@ -43,7 +49,7 @@ export type GraphRenderableEdge = {
   relationType: string;
   direction: GraphEdgeDirection;
   label: string | null;
-  variant: "tree" | "graph";
+  variant: "tree" | "graph" | "evidence";
   d: string;
   active: boolean;
   selectable: boolean;
@@ -95,6 +101,12 @@ const GRAPH_MIN_WIDTH = 180;
 const GRAPH_MAX_WIDTH = 420;
 const GRAPH_MIN_HEIGHT = 96;
 const GRAPH_MAX_HEIGHT = 220;
+const EVIDENCE_CARD_WIDTH = 188;
+const EVIDENCE_CARD_HEIGHT = 88;
+const EVIDENCE_ROW_GAP = 18;
+const EVIDENCE_COLUMN_GAP = 32;
+const EVIDENCE_OFFSET_X = 128;
+const EVIDENCE_COLUMN_LIMIT = 4;
 
 export function clampValue(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
@@ -283,29 +295,173 @@ function buildEdgePath(sourceCard: GraphCard, targetCard: GraphCard) {
   };
 }
 
+function getEvidenceAnchorIds(evidence: EvidenceRecord, nodeCardMap: Map<string, GraphCard>) {
+  const seen = new Set<string>();
+  const sortedLinks = [...evidence.links].sort((left, right) => {
+    const leftKey = left.nodePath ?? left.nodeTitle ?? left.nodeId;
+    const rightKey = right.nodePath ?? right.nodeTitle ?? right.nodeId;
+    return leftKey.localeCompare(rightKey);
+  });
+
+  const anchorIds: string[] = [];
+  for (const link of sortedLinks) {
+    if (seen.has(link.nodeId) || !nodeCardMap.has(link.nodeId)) {
+      continue;
+    }
+    seen.add(link.nodeId);
+    anchorIds.push(link.nodeId);
+  }
+
+  return anchorIds;
+}
+
+function buildEvidenceProjection({
+  evidences,
+  nodeCards,
+  activeNodeId,
+  selectedEvidenceId,
+  positionOverrides
+}: {
+  evidences: EvidenceRecord[];
+  nodeCards: GraphCard[];
+  activeNodeId: string | null;
+  selectedEvidenceId: string | null;
+  positionOverrides?: Record<string, GraphPoint>;
+}) {
+  const nodeCardMap = new Map(nodeCards.map((card) => [card.id, card]));
+  const grouped = new Map<string, Array<{ evidence: EvidenceRecord; anchorIds: string[] }>>();
+
+  const orderedEvidence = evidences
+    .map((evidence) => ({ evidence, anchorIds: getEvidenceAnchorIds(evidence, nodeCardMap) }))
+    .filter((item) => item.anchorIds.length > 0)
+    .sort((left, right) => {
+      const leftPath = left.evidence.links.find((link) => link.nodeId === left.anchorIds[0])?.nodePath ?? left.evidence.title;
+      const rightPath = right.evidence.links.find((link) => link.nodeId === right.anchorIds[0])?.nodePath ?? right.evidence.title;
+      return leftPath.localeCompare(rightPath) || left.evidence.title.localeCompare(right.evidence.title);
+    });
+
+  for (const item of orderedEvidence) {
+    const primaryAnchorId = item.anchorIds[0];
+    const bucket = grouped.get(primaryAnchorId) ?? [];
+    bucket.push(item);
+    grouped.set(primaryAnchorId, bucket);
+  }
+
+  const cards: GraphCard[] = [];
+  const edges: GraphRenderableEdge[] = [];
+
+  for (const [primaryAnchorId, items] of grouped) {
+    const primaryCard = nodeCardMap.get(primaryAnchorId);
+    if (!primaryCard) {
+      continue;
+    }
+
+    items.forEach((item, index) => {
+      const anchorCards = item.anchorIds
+        .map((anchorId) => nodeCardMap.get(anchorId) ?? null)
+        .filter((card): card is GraphCard => Boolean(card));
+      if (!anchorCards.length) {
+        return;
+      }
+
+      const columnIndex = Math.floor(index / EVIDENCE_COLUMN_LIMIT);
+      const rowIndex = index % EVIDENCE_COLUMN_LIMIT;
+      const itemsRemaining = items.length - columnIndex * EVIDENCE_COLUMN_LIMIT;
+      const rowsInColumn = Math.min(EVIDENCE_COLUMN_LIMIT, itemsRemaining);
+      const averageAnchorY = anchorCards.reduce((sum, card) => sum + card.y + card.height / 2, 0) / anchorCards.length;
+      const highestAnchorX = Math.max(...anchorCards.map((card) => card.x + card.width));
+      const startY = averageAnchorY - (rowsInColumn * EVIDENCE_CARD_HEIGHT + (rowsInColumn - 1) * EVIDENCE_ROW_GAP) / 2;
+      const cardX = highestAnchorX + EVIDENCE_OFFSET_X + columnIndex * (EVIDENCE_CARD_WIDTH + EVIDENCE_COLUMN_GAP);
+      const cardY = startY + rowIndex * (EVIDENCE_CARD_HEIGHT + EVIDENCE_ROW_GAP);
+      const position =
+        positionOverrides?.[item.evidence.id] ??
+        (typeof item.evidence.x === "number" && typeof item.evidence.y === "number"
+          ? { x: item.evidence.x, y: item.evidence.y }
+          : { x: cardX, y: cardY });
+      const primaryLink = item.evidence.links.find((link) => link.nodeId === primaryAnchorId) ?? item.evidence.links[0] ?? null;
+      const evidenceCard: GraphCard = {
+        id: item.evidence.id,
+        kind: "evidence",
+        title: item.evidence.title,
+        path: primaryLink?.nodePath ? "Ev " + primaryLink.nodePath : "Evidence",
+        depth: Math.max(...anchorCards.map((card) => card.depth)) + 1,
+        x: position.x,
+        y: position.y,
+        width: EVIDENCE_CARD_WIDTH,
+        height: EVIDENCE_CARD_HEIGHT,
+        shape: "square",
+        parentId: null,
+        blockCount: 0,
+        childrenCount: 0,
+        linkedNodeCount: item.evidence.linkedNodeCount,
+        evidenceKind: item.evidence.kind,
+        storageMode: item.evidence.storageMode,
+        fileExists: item.evidence.fileExists,
+        active: item.evidence.id === selectedEvidenceId,
+        pending: false,
+        draggable: true
+      };
+
+      cards.push(evidenceCard);
+
+      for (const link of item.evidence.links) {
+        const sourceCard = nodeCardMap.get(link.nodeId);
+        if (!sourceCard) {
+          continue;
+        }
+        const path = buildEdgePath(sourceCard, evidenceCard);
+        edges.push({
+          id: "evidence-" + link.id,
+          sourceNodeId: sourceCard.id,
+          targetNodeId: evidenceCard.id,
+          relationType: link.role,
+          direction: "forward",
+          label: link.role,
+          variant: "evidence",
+          d: path.d,
+          active:
+            item.evidence.id === selectedEvidenceId ||
+            link.nodeId === activeNodeId ||
+            item.evidence.links.some((evidenceLink) => evidenceLink.nodeId === activeNodeId),
+          selectable: false,
+          midpoint: path.midpoint
+        });
+      }
+    });
+  }
+
+  return { cards, edges };
+}
+
 export function buildGraphScene({
   tree,
   outlineLookup,
   graphEdges,
+  evidences = [],
   activeNodeId,
   selectedEdgeId,
+  selectedEvidenceId,
   pendingConnectionSourceId,
   positionOverrides,
-  displayOverrides
+  displayOverrides,
+  showEvidence = true
 }: {
   tree: TreeNode[];
   outlineLookup: Map<string, OutlineEntry>;
   graphEdges: GraphEdgeRecord[];
+  evidences?: EvidenceRecord[];
   activeNodeId: string | null;
   selectedEdgeId: string | null;
+  selectedEvidenceId: string | null;
   pendingConnectionSourceId: string | null;
   positionOverrides?: Record<string, GraphPoint>;
   displayOverrides?: Record<string, GraphNodeDisplay>;
+  showEvidence?: boolean;
 }) {
   const autoPositions = buildAutoTreePositions(tree, displayOverrides);
   const flatNodes = flattenNodes(tree);
 
-  const cards: GraphCard[] = flatNodes.map((node) => {
+  const nodeCards: GraphCard[] = flatNodes.map((node) => {
     const display = displayOverrides?.[node.id] ?? getNodeDisplaySettings(node);
     const explicitPosition = positionOverrides?.[node.id];
     const storedPosition =
@@ -317,6 +473,7 @@ export function buildGraphScene({
 
     return {
       id: node.id,
+      kind: "node",
       title: node.title,
       path: outline?.path ?? node.title,
       depth: outline?.depth ?? 0,
@@ -328,28 +485,33 @@ export function buildGraphScene({
       parentId: node.parentId,
       blockCount: node.blocks.length,
       childrenCount: node.children.length,
+      linkedNodeCount: 0,
+      evidenceKind: null,
+      storageMode: null,
+      fileExists: null,
       active: node.id === activeNodeId,
-      pending: node.id === pendingConnectionSourceId
+      pending: node.id === pendingConnectionSourceId,
+      draggable: true
     };
   });
 
-  const cardMap = new Map(cards.map((card) => [card.id, card]));
+  const nodeCardMap = new Map(nodeCards.map((card) => [card.id, card]));
   const treeEdges: GraphRenderableEdge[] = [];
   const semanticEdges: GraphRenderableEdge[] = [];
 
-  for (const card of cards) {
+  for (const card of nodeCards) {
     if (!card.parentId) {
       continue;
     }
 
-    const parentCard = cardMap.get(card.parentId);
+    const parentCard = nodeCardMap.get(card.parentId);
     if (!parentCard) {
       continue;
     }
 
     const path = buildEdgePath(parentCard, card);
     treeEdges.push({
-      id: `tree-${parentCard.id}-${card.id}`,
+      id: "tree-" + parentCard.id + "-" + card.id,
       sourceNodeId: parentCard.id,
       targetNodeId: card.id,
       relationType: "hierarchy",
@@ -364,8 +526,8 @@ export function buildGraphScene({
   }
 
   for (const edge of graphEdges) {
-    const sourceCard = cardMap.get(edge.sourceNodeId);
-    const targetCard = cardMap.get(edge.targetNodeId);
+    const sourceCard = nodeCardMap.get(edge.sourceNodeId);
+    const targetCard = nodeCardMap.get(edge.targetNodeId);
     if (!sourceCard || !targetCard) {
       continue;
     }
@@ -389,7 +551,18 @@ export function buildGraphScene({
     });
   }
 
-  const allEdges = [...treeEdges, ...semanticEdges];
+  const evidenceProjection = showEvidence
+    ? buildEvidenceProjection({
+        evidences,
+        nodeCards,
+        activeNodeId,
+        selectedEvidenceId,
+        positionOverrides
+      })
+    : { cards: [], edges: [] };
+
+  const cards = [...nodeCards, ...evidenceProjection.cards];
+  const allEdges = [...treeEdges, ...semanticEdges, ...evidenceProjection.edges];
   const width =
     Math.max(...cards.map((card) => card.x + card.width), GRAPH_PADDING_X + DEFAULT_GRAPH_NODE_WIDTH) + GRAPH_PADDING_X;
   const height =
@@ -404,3 +577,4 @@ export function buildGraphScene({
     minY: GRAPH_MIN_Y
   };
 }
+

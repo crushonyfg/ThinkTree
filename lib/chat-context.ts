@@ -1,4 +1,4 @@
-import type { Evidence, GraphEdge, NodeEvidenceLink } from "@prisma/client";
+﻿import type { Evidence, GraphEdge, NodeEvidenceLink } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { buildTree } from "@/lib/tree";
 import type {
@@ -66,6 +66,10 @@ function normalizeEvidenceKind(value: string | null | undefined): EvidenceKind {
   return "imported_material";
 }
 
+function getNodeSummary(node: TreeNode) {
+  return node.summary ? clipText(node.summary, 180) : null;
+}
+
 function getNodeExcerpt(node: TreeNode) {
   return clipText(node.blocks.map((block) => block.content).join("\n\n"));
 }
@@ -79,6 +83,7 @@ function toNodeSnippet(node: TreeNode, pathLookup: Map<string, string>): Context
     id: node.id,
     title: node.title,
     path: pathLookup.get(node.id) ?? node.title,
+    summary: getNodeSummary(node),
     excerpt: getNodeExcerpt(node)
   };
 }
@@ -88,6 +93,8 @@ function toEvidenceSnippet(evidence: EvidenceWithLinks): ContextEvidenceSnippet 
     id: evidence.id,
     title: evidence.title,
     kind: normalizeEvidenceKind(evidence.kind),
+    storageMode: evidence.storageMode ?? "inline",
+    originalFilename: evidence.originalFilename,
     excerpt: getEvidenceExcerpt(evidence),
     sourcePath: evidence.sourcePath,
     sourceUrl: evidence.sourceUrl,
@@ -179,12 +186,14 @@ function collectEvidence(
 }
 
 function formatNodeBullet(snippet: ContextNodeSnippet) {
-  return `- ${snippet.path} ${snippet.title}: ${snippet.excerpt}`;
+  const summaryPart = snippet.summary ? ` | purpose: ${snippet.summary}` : "";
+  return `- ${snippet.path} ${snippet.title}${summaryPart} | detail: ${snippet.excerpt}`;
 }
 
 function formatRelationBullet(snippet: ContextRelationSnippet) {
   const labelPart = snippet.label ? ` [${snippet.label}]` : "";
-  return `- ${snippet.relationType}${labelPart} -> ${snippet.path} ${snippet.title}: ${snippet.excerpt}`;
+  const summaryPart = snippet.summary ? ` | purpose: ${snippet.summary}` : "";
+  return `- ${snippet.relationType}${labelPart} -> ${snippet.path} ${snippet.title}${summaryPart} | detail: ${snippet.excerpt}`;
 }
 
 function formatEvidenceBullet(snippet: ContextEvidenceSnippet) {
@@ -225,7 +234,10 @@ function buildPromptContext({
 
   if (anchorNode) {
     sections.push(`Anchor node: ${anchorNode.path} ${anchorNode.title}`);
-    sections.push(`Anchor content: ${anchorNode.excerpt}`);
+    if (anchorNode.summary) {
+      sections.push(`Anchor purpose: ${anchorNode.summary}`);
+    }
+    sections.push(`Anchor detail: ${anchorNode.excerpt}`);
   } else {
     sections.push("Anchor node: none selected. Use project-level context.");
   }

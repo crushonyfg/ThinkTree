@@ -1,4 +1,4 @@
-import type { GraphEdge } from "@prisma/client";
+﻿import type { GraphEdge } from "@prisma/client";
 import type { GraphEdgeDirection, GraphEdgeRecord, ToolTreeNodeRecord, TreeNode } from "@/lib/types";
 
 function clipText(value: string, max = 220) {
@@ -42,6 +42,7 @@ export function buildToolTreeNodes(tree: TreeNode[]) {
         path,
         parentId: node.parentId,
         order: node.order,
+        summary: node.summary,
         excerpt: clipText(node.blocks.map((block) => block.content).join("\n\n")),
         blockCount: node.blocks.length,
         childCount: node.children.length,

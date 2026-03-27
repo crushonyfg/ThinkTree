@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildNodePathLookup } from "@/lib/node-paths";
-import { serializeEvidence } from "@/lib/evidence-records";
+import { serializeEvidenceList } from "@/lib/evidence-records";
 
 function clampLimit(value: string | null, fallback = 20) {
   const parsed = Number(value ?? fallback);
@@ -41,7 +41,8 @@ export async function GET(request: Request) {
         { title: { contains: query } },
         { content: { contains: query } },
         { sourcePath: { contains: query } },
-        { sourceUrl: { contains: query } }
+        { sourceUrl: { contains: query } },
+        { originalFilename: { contains: query } }
       ]
     },
     include: {
@@ -62,5 +63,5 @@ export async function GET(request: Request) {
   });
 
   const pathLookup = evidences.length ? await buildPathLookup(projectId) : undefined;
-  return NextResponse.json(evidences.map((evidence) => serializeEvidence(evidence, pathLookup)));
+  return NextResponse.json(await serializeEvidenceList(evidences, pathLookup));
 }

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
@@ -149,3 +149,4 @@ export async function POST(request: Request) {
 
   return NextResponse.json(project, { status: 201 });
 }
+

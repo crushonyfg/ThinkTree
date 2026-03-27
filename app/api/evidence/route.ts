@@ -1,7 +1,14 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildNodePathLookup } from "@/lib/node-paths";
-import { normalizeEvidenceKind, normalizeEvidenceLinkRole, serializeEvidence } from "@/lib/evidence-records";
+import { appendChangeLog } from "@/lib/change-log";
+import {
+  inferEvidenceStorageMode,
+  normalizeEvidenceKind,
+  normalizeEvidenceLinkRole,
+  serializeEvidence,
+  serializeEvidenceList
+} from "@/lib/evidence-records";
 
 function clampLimit(value: string | null, fallback = 40) {
   const parsed = Number(value ?? fallback);
@@ -47,7 +54,8 @@ export async function GET(request: Request) {
               { title: { contains: query } },
               { content: { contains: query } },
               { sourcePath: { contains: query } },
-              { sourceUrl: { contains: query } }
+              { sourceUrl: { contains: query } },
+              { originalFilename: { contains: query } }
             ]
           }
         : {})
@@ -70,7 +78,7 @@ export async function GET(request: Request) {
   });
 
   const pathLookup = evidences.length ? await buildPathLookup(projectId) : undefined;
-  return NextResponse.json(evidences.map((evidence) => serializeEvidence(evidence, pathLookup)));
+  return NextResponse.json(await serializeEvidenceList(evidences, pathLookup));
 }
 
 export async function POST(request: Request) {
@@ -83,6 +91,8 @@ export async function POST(request: Request) {
     sourceUrl?: string | null;
     mimeType?: string | null;
     metadata?: string | null;
+    x?: number | null;
+    y?: number | null;
     nodeLinks?: Array<{
       nodeId: string;
       role?: string;
@@ -116,11 +126,17 @@ export async function POST(request: Request) {
       projectId: body.projectId,
       title: body.title?.trim() || "New Evidence",
       kind: normalizeEvidenceKind(body.kind),
+      storageMode: inferEvidenceStorageMode({
+        sourcePath: body.sourcePath,
+        sourceUrl: body.sourceUrl
+      }),
       content: body.content ?? "",
       sourcePath: body.sourcePath?.trim() || null,
       sourceUrl: body.sourceUrl?.trim() || null,
       mimeType: body.mimeType?.trim() || null,
       metadata: body.metadata?.trim() || null,
+      x: typeof body.x === "number" ? body.x : null,
+      y: typeof body.y === "number" ? body.y : null,
       links: nodeLinks.length
         ? {
             create: nodeLinks.map((link) => ({
@@ -146,6 +162,22 @@ export async function POST(request: Request) {
     }
   });
 
+  await appendChangeLog(prisma, {
+    projectId: created.projectId,
+    actorType: "user",
+    actionType: "create",
+    entityType: "evidence",
+    targetId: created.id,
+    targetLabel: created.title,
+    summary: `Created evidence \"${created.title}\".`,
+    afterState: {
+      title: created.title,
+      kind: created.kind,
+      storageMode: created.storageMode,
+      linkedNodeCount: created.links.length
+    }
+  });
+
   const pathLookup = await buildPathLookup(created.projectId);
-  return NextResponse.json(serializeEvidence(created, pathLookup), { status: 201 });
+  return NextResponse.json(await serializeEvidence(created, pathLookup), { status: 201 });
 }
